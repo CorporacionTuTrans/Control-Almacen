@@ -9,6 +9,7 @@ html::-webkit-scrollbar{width:12px}html::-webkit-scrollbar-track{background:#e2e
 function reiniciarRegistroTutrans(event){
   if(event){event.preventDefault();event.stopPropagation();}
   if(!window.confirm('¿Iniciar un nuevo registro? Se limpiarán los campos y fotos actuales. Los registros pendientes guardados permanecerán.')) return false;
+  window.tutransReiniciando=true;
   const form=document.getElementById('form');
   try{localStorage.removeItem('tutrans_almacen_edicion_actual_v1');}catch(e){}
   if(form){
@@ -42,8 +43,13 @@ function reiniciarRegistroTutrans(event){
     if(draft)draft.value='';
     if(typeof render==='function')render();
   }catch(e){console.warn('Reinicio parcial:',e);}
+  // Limpieza explícita de los campos de la operación, incluso tras restaurar un borrador.
+  ['nombre','cliente','origen','destino','km','llegada','inicio','fin','salida','tracto','acoplado','camion'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
+  ['foto','certificado'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
+  try{if(typeof render==='function')render();}catch(e){}
   try{localStorage.removeItem('tutrans_almacen_edicion_actual_v1');}catch(e){}
   const msg=document.getElementById('toast');if(msg)msg.textContent='Formulario limpio. Nuevo registro listo.';
+  window.tutransReiniciando=false;
   window.scrollTo({top:0,behavior:'smooth'});
   return false;
 }
@@ -161,7 +167,7 @@ refreshDrafts();syncMotivo();
 /* Respaldo automático antes de abrir la cámara y mientras se edita. */
 const AUTOSAVE_KEY='tutrans_almacen_edicion_actual_v1';
 function snapshot(){const data={};draftFields.forEach(id=>data[id]=v(id));return {data,activeDraft,updated:Date.now()}}
-function autoSave(){try{localStorage.setItem(AUTOSAVE_KEY,JSON.stringify(snapshot()))}catch{}}
+function autoSave(){if(window.tutransReiniciando)return;try{localStorage.setItem(AUTOSAVE_KEY,JSON.stringify(snapshot()))}catch{}}
 function restoreAutoSave(){
   let item;try{item=JSON.parse(localStorage.getItem(AUTOSAVE_KEY)||'null')}catch{}
   if(!item||!item.data)return;
