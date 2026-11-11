@@ -7,52 +7,14 @@ html::-webkit-scrollbar{width:12px}html::-webkit-scrollbar-track{background:#e2e
 <main class="wrap"><section class="panel" style="margin-bottom:16px" hidden><h2>Directorio de conductores</h2><p class="hint">Guarda los nombres de los choferes sin completar un registro de viaje. Quedarán disponibles en la lista de conductores de este dispositivo.</p><div class="field"><label for="nuevoChoferDirectorio">Nombre y apellido del chofer</label><input id="nuevoChoferDirectorio" type="text" placeholder="Ej. Juan Pérez" autocomplete="off"></div><button type="button" class="primary" onclick="guardarChoferDirectorio()">Guardar chofer</button><p id="estadoDirectorio" class="small" aria-live="polite"></p><div id="listaChoferesDirectorio" class="small"></div></section><div class="layout"><section class="panel"><h2>Nuevo registro</h2><p class="hint">Completa los datos y comparte el reporte por WhatsApp.</p><form id="form"><div class="section">Información general</div><div class="field"><label for="nombre">Nombre del conductor *</label><select id="nombre" required><option value="">Seleccionar conductor</option></select></div><div class="two"><div class="field"><label for="fecha">Fecha *</label><input type="date" id="fecha" required></div><div class="field"><label for="tipo">Motivo *</label><select id="tipo"><option value="CARGA">Carga</option><option value="DESCARGA">Descarga</option><option value="RETORNO">Retorno</option></select></div></div><div class="section">Cliente y ruta</div><div class="field" id="comisionistaSection"><label for="cliente">Comisionista *</label><select id="cliente" required><option value="">Seleccionar comisionista</option></select></div><div class="km-box" id="kmSection"><div class="field"><label for="km">Kilometraje actual (km) *</label><input id="km" type="number" min="0" max="99999999" step="1" inputmode="numeric" required placeholder="Ej. 125480"></div><label for="foto">Fotografía del tablero mostrando el kilometraje *</label><button type="button" class="secondary" onclick="abrirCamara('foto')">📷 Tomar fotografía</button><details><summary>Alternativa: seleccionar archivo</summary><input id="foto" type="file" accept="image/*"></details><div class="small">Usa Tomar fotografía para capturar la imagen sin salir del formulario.</div><img id="fotoPreview" class="photo-preview" hidden alt="Vista previa del kilometraje"><button class="mini" type="button" id="clearPhoto" hidden>Quitar fotografía</button></div><div class="two"><div class="field"><label for="origen">Inicio de ruta *</label><input id="origen" required placeholder="Ej. Huachipa"></div><div class="field"><label for="destino">Destino de ruta *</label><input id="destino" required placeholder="Ej. Cajamarca"></div></div><div class="field" id="certSection" hidden><label for="certificado">Certificado de pesos y medidas (retorno)</label><button type="button" class="secondary" onclick="abrirCamara('certificado')">📷 Tomar fotografía</button><details><summary>Alternativa: seleccionar archivo</summary><input id="certificado" type="file" accept="image/*"></details></div><div id="camaraPanel" hidden class="km-box"><label>Cámara integrada</label><p class="small" id="camaraEstado"></p><video id="camaraVideo" autoplay muted playsinline style="width:100%;background:#111;border-radius:10px"></video><div class="actions"><button type="button" class="primary" onclick="capturarCamara()">📸 Capturar foto</button><button type="button" class="secondary" onclick="cerrarCamara()">Cerrar</button></div></div><div class="section">Unidad de transporte</div><div class="field"><label for="unidadAsignada">Seleccionar unidad *</label><select id="unidadAsignada"><option value="">Cargando unidades...</option></select></div><div class="field" hidden><label for="vehiculo">Tipo de vehículo *</label><select id="vehiculo"><option value="TRACTO">Tracto + acoplado</option><option value="CAMION">Camión</option></select></div><div class="two vehicle-fields" id="camposTracto"><div class="field"><label for="tracto">Placa de tracto *</label><div class="plate-row"><select id="tracto" required></select><button type="button" class="mini" onclick="window.tutransTogglePlate('tracto')" title="Agregar placa">＋</button><button type="button" class="mini danger" data-del="tracto" title="Eliminar placa">−</button></div><div id="editor-tracto" style="display:none;margin-top:8px;padding:10px;background:#eaf5ef;border:1px solid #b9e2d2;border-radius:9px"><label for="nueva-tracto">Nueva placa de tracto</label><div style="display:flex;gap:8px;flex-wrap:wrap"><input id="nueva-tracto" type="text" maxlength="12" placeholder="Ej. ABC123" style="flex:1;min-width:140px;text-transform:uppercase"><button type="button" class="primary" onclick="window.tutransSavePlate('tracto')">Guardar placa</button></div><small id="error-tracto" style="color:#a32626"></small></div></div><div class="field"><label for="acoplado">Placa de acoplado *</label><div class="plate-row"><select id="acoplado" required></select><button type="button" class="mini" onclick="window.tutransTogglePlate('acoplado')" title="Agregar placa">＋</button><button type="button" class="mini danger" data-del="acoplado" title="Eliminar placa">−</button></div><div id="editor-acoplado" style="display:none;margin-top:8px;padding:10px;background:#eaf5ef;border:1px solid #b9e2d2;border-radius:9px"><label for="nueva-acoplado">Nueva placa de acoplado</label><div style="display:flex;gap:8px;flex-wrap:wrap"><input id="nueva-acoplado" type="text" maxlength="12" placeholder="Ej. ABC123" style="flex:1;min-width:140px;text-transform:uppercase"><button type="button" class="primary" onclick="window.tutransSavePlate('acoplado')">Guardar placa</button></div><small id="error-acoplado" style="color:#a32626"></small></div></div></div><div class="field vehicle-fields" id="camposCamion" hidden><label for="camion">Placa de camión *</label><div class="plate-row"><select id="camion"></select><button type="button" class="mini" onclick="window.tutransTogglePlate('camion')" title="Agregar placa">＋</button><button type="button" class="mini danger" data-del="camion" title="Eliminar placa">−</button></div><div id="editor-camion" style="display:none;margin-top:8px;padding:10px;background:#eaf5ef;border:1px solid #b9e2d2;border-radius:9px"><label for="nueva-camion">Nueva placa de camion</label><div style="display:flex;gap:8px;flex-wrap:wrap"><input id="nueva-camion" type="text" maxlength="12" placeholder="Ej. ABC123" style="flex:1;min-width:140px;text-transform:uppercase"><button type="button" class="primary" onclick="window.tutransSavePlate('camion')">Guardar placa</button></div><small id="error-camion" style="color:#a32626"></small></div></div><div class="section">Control de horarios</div><p class="hint">Deja vacíos los horarios que aún no se hayan producido.</p><div id="times"></div><div class="section">Mis registros pendientes</div><div class="field"><label for="drafts">Continuar un registro guardado</label><select id="drafts"><option value="">Seleccionar registro pendiente</option></select></div><div class="actions"><button class="secondary" type="button" id="saveDraft">💾 Guardar pendiente</button><button class="primary" type="submit">📷 Compartir reporte y foto por WhatsApp</button><button class="secondary" type="button" id="reset" onclick="return reiniciarRegistroTutrans(event)">↺ Nuevo registro</button><div class="toast" id="toast" aria-live="polite"></div></div></form></section><aside class="panel sticky"><span class="pill">● Vista previa en tiempo real</span><h2>Mensaje para WhatsApp</h2><p class="hint">Los campos se muestran siempre en el mismo orden.</p><div class="preview" id="preview"></div><p class="note">En móviles compatibles, el botón Compartir permite enviar la foto y el texto juntos mediante el menú del dispositivo. Elige WhatsApp y después el grupo. Si tu dispositivo no admite compartir ambos juntos, envía la fotografía manualmente y compártela junto con el reporte. Nunca se envía automáticamente.</p></aside></div><section class="panel" style="margin-top:18px"><h2>🔐 Administración TUTRANS</h2><p class="hint">Acceso exclusivo para actualizar los directorios de conductores, comisionistas y placas.</p><form id="adminLogin" class="two"><div class="field"><label for="adminUser">Usuario</label><input id="adminUser" autocomplete="username" required></div><div class="field"><label for="adminPass">Contraseña</label><input id="adminPass" type="password" autocomplete="current-password" required></div><button class="primary" type="submit">Ingresar al administrador</button></form><div id="adminManager" hidden><div class="field"><label for="adminTable">Administrar</label><select id="adminTable"><option value="conductores">Conductores</option><option value="comisionistas">Comisionistas</option><option value="vehiculos">Placas y vehículos</option></select></div><input type="hidden" id="adminId"><div class="two"><div class="field"><label for="adminName">Nombre o placa</label><input id="adminName" placeholder="Nuevo registro"></div><div class="field" id="adminTypeWrap" hidden><label for="adminType">Tipo de vehículo</label><select id="adminType"><option value="TRACTO">Tracto</option><option value="ACOPLADO">Acoplado</option><option value="CAMION">Camión</option></select></div></div><button type="button" class="primary" id="adminSave">Guardar cambios</button> <button type="button" class="secondary" id="adminLogout">Cerrar sesión</button><div id="adminRows" style="margin-top:16px"></div></div><p id="adminStatus" class="small" aria-live="polite"></p></section></main><footer>Control operativo de almacén · Borradores locales en este dispositivo</footer>
 <script>
 function reiniciarRegistroTutrans(event){
-  if(event){event.preventDefault();event.stopPropagation();}
-  if(!window.confirm('¿Iniciar un nuevo registro? Se limpiarán los campos y fotos actuales. Los registros pendientes guardados permanecerán.')) return false;
-  window.tutransReiniciando=true;
-  const form=document.getElementById('form');
-  try{localStorage.removeItem('tutrans_almacen_edicion_actual_v1');}catch(e){}
-  if(form){
-    form.reset();
-    form.querySelectorAll('input,select,textarea').forEach(el=>{
-      if(el.type==='button'||el.type==='submit')return;
-      if(el.type==='checkbox'||el.type==='radio'){el.checked=false;return;}
-      if(el.id==='tipo'){el.value='CARGA';return;}
-      if(el.id==='vehiculo'){el.value='TRACTO';return;}
-      el.value='';
-    });
-  }
-  const fecha=document.getElementById('fecha');
-  if(fecha){
-    const d=new Date(),p=n=>String(n).padStart(2,'0');
-    fecha.value=d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate());
-  }
-  try{if(typeof fotosCamara!=='undefined'){delete fotosCamara.foto;delete fotosCamara.certificado;}}catch(e){}
-  try{if(typeof activeDraft!=='undefined')activeDraft=null;}catch(e){}
-  try{if(typeof cerrarCamara==='function')cerrarCamara().catch(()=>{});}catch(e){}
-  const cert=document.getElementById('vistaCert');
-  if(cert){if(cert.src.startsWith('blob:'))URL.revokeObjectURL(cert.src);cert.remove();}
-  const preview=document.getElementById('fotoPreview');
-  if(preview){preview.hidden=true;preview.removeAttribute('src');}
-  const clear=document.getElementById('clearPhoto');if(clear)clear.hidden=true;
-  const draft=document.getElementById('drafts');if(draft)draft.value='';
-  try{
-    if(typeof syncVehicle==='function')syncVehicle();
-    if(typeof syncMotivo==='function')syncMotivo();
-    if(typeof refreshDrafts==='function')refreshDrafts();
-    if(draft)draft.value='';
-    if(typeof render==='function')render();
-  }catch(e){console.warn('Reinicio parcial:',e);}
-  // Limpieza explícita de los campos de la operación, incluso tras restaurar un borrador.
-  ['nombre','cliente','origen','destino','km','llegada','inicio','fin','salida','tracto','acoplado','camion'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
-  ['foto','certificado'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
-  try{if(typeof render==='function')render();}catch(e){}
-  try{localStorage.removeItem('tutrans_almacen_edicion_actual_v1');}catch(e){}
-  const msg=document.getElementById('toast');if(msg)msg.textContent='Formulario limpio. Nuevo registro listo.';
-  window.tutransReiniciando=false;
-  window.scrollTo({top:0,behavior:'smooth'});
-  return false;
+ if(event){event.preventDefault();event.stopPropagation();}
+ if(!confirm('¿Iniciar un nuevo registro? Se borrarán los datos de este formulario, pero se conservarán los directorios y registros pendientes.'))return false;
+ window.tutransReiniciando=true;
+ try{sessionStorage.setItem('tutrans_nuevo_registro_limpio','1');localStorage.removeItem('tutrans_almacen_edicion_actual_v1')}catch(e){}
+ window.location.replace(window.location.pathname+'?nuevo='+Date.now());
+ return false;
 }
+
 </script>
 <script>
 /* Editor de placas independiente del script principal para evitar fallos silenciosos. */
@@ -167,8 +129,17 @@ refreshDrafts();syncMotivo();
 /* Respaldo automático antes de abrir la cámara y mientras se edita. */
 const AUTOSAVE_KEY='tutrans_almacen_edicion_actual_v1';
 function snapshot(){const data={};draftFields.forEach(id=>data[id]=v(id));return {data,activeDraft,updated:Date.now()}}
-function autoSave(){if(window.tutransReiniciando)return;try{localStorage.setItem(AUTOSAVE_KEY,JSON.stringify(snapshot()))}catch{}}
+function autoSave(){if(window.tutransReiniciando||sessionStorage.getItem('tutrans_nuevo_registro_limpio')==='1')return;try{localStorage.setItem(AUTOSAVE_KEY,JSON.stringify(snapshot()))}catch{}}
 function restoreAutoSave(){
+  try{if(sessionStorage.getItem('tutrans_nuevo_registro_limpio')==='1'){
+    sessionStorage.removeItem('tutrans_nuevo_registro_limpio');
+    localStorage.removeItem(AUTOSAVE_KEY);
+    const form=document.getElementById('form');form.reset();
+    draftFields.forEach(id=>{const el=document.getElementById(id);if(el)el.value=''});
+    $('tipo').value='CARGA';$('vehiculo').value='TRACTO';
+    $('fecha').value=new Date().toLocaleDateString('en-CA');
+    activeDraft=null;syncVehicle();syncMotivo();render();return;
+  }}catch(e){}
   let item;try{item=JSON.parse(localStorage.getItem(AUTOSAVE_KEY)||'null')}catch{}
   if(!item||!item.data)return;
   const data=item.data;
