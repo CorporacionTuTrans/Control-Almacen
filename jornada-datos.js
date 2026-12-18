@@ -195,7 +195,7 @@
         }
         if (!a.ref_local) a.ref_local = ref;
         Object.keys(resumen).forEach(k => { a[k] = Array.isArray(resumen[k]) ? resumen[k] : limpio(resumen[k]); });
-        if (a.estado === 'descartado' || (a.estado === 'en_curso')) {   /* el registro existe: ya no está descartado ni "en curso" */
+        if (a.estado !== estado && (estado === 'descartado' || a.estado === 'descartado' || a.estado === 'en_curso')) {
           a.estado = estado; a.historial_estados.push({ estado, en: ahora() });
         }
         return a;

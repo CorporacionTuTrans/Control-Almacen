@@ -432,6 +432,7 @@
     try {
       const a = await dbGet(ID_ACTUAL);
       if (!a) return;
+      if (a.editandoId && (await dbGet(a.editandoId))?.estado === 'descartado') { await borrarActual(); return; }
       const f = (await dbGet(ID_ACTUAL_FOTOS)) || { fotos: {} };
       const rec = { id: a.editandoId, data: a.data, fotos: f.fotos };
       const hay = a.data && (a.data.nombre || a.data.unidad || a.data.hora || a.data.km || a.data.cantidad || a.data.obs || FOTOS.some(x => f.fotos[x.id]));
@@ -464,7 +465,7 @@
         <span>${escapar(fechaLarga(r.data.fecha))} · guardado ${escapar(hora)}</span>
         <span class="${falt.length ? 'cb-faltan' : 'cb-completo'}">${falt.length ? 'Faltan: ' + escapar(falt.join(', ')) : 'Datos y fotos completos: solo falta finalizar'}</span>
         ${etiquetaJornada(r)}</div>
-        <div class="cb-item-acciones"><button type="button" class="secondary" data-continuar="${escapar(r.id)}">Continuar</button><button type="button" class="cb-enlace cb-peligro" data-borrar="${escapar(r.id)}">Eliminar</button></div></li>`;
+        <div class="cb-item-acciones"><button type="button" class="secondary" data-continuar="${escapar(r.id)}">Continuar</button><button type="button" class="cb-enlace cb-peligro" data-borrar="${escapar(r.id)}">Cancelar registro</button></div></li>`;
     }).join('');
     $('cbPendientesPanel').hidden = !lista.length || !$('cbFormPanel') || $('cbFormPanel').hidden;
   }
@@ -477,6 +478,7 @@
     const id = estado.editandoId || d.registroId || idNuevo();
     const rec = { id, estado: 'pendiente', data: d, fotos: { ...estado.fotos }, actualizado: Date.now() };
     try {
+      if ((await dbGet(id))?.estado === 'descartado') { toast('Este registro ya fue cancelado. Inicia uno nuevo.'); return; }
       await dbPut(rec);
     } catch (e) { toast('No se pudo guardar. Revisa el espacio disponible del celular.'); return; }
     estado.editandoId = id; estado.sucio = false;
@@ -492,7 +494,7 @@
         !confirm('Tienes un registro en curso que no guardaste. ¿Reemplazarlo por el pendiente seleccionado?')) return;
     try {
       const rec = await dbGet(id);
-      if (!rec) { toast('No se encontró ese pendiente.'); await refrescarPendientes(); return; }
+      if (!rec || rec.estado !== 'pendiente') { toast('No se encontró ese pendiente.'); await refrescarPendientes(); return; }
       cargarRegistro(rec, { editando: true });
       await refrescarPendientes();
       window.scrollTo(0, 0);
@@ -500,12 +502,22 @@
     } catch (e) { toast('No se pudo abrir el pendiente.'); }
   }
   async function eliminarPendiente(id) {
-    if (!confirm('¿Eliminar este registro pendiente y sus fotografías de este celular? No se puede deshacer.')) return;
-    try { await dbDel(id); } catch (e) { toast('No se pudo eliminar.'); return; }
-    if (estado.editandoId === id) { estado.editandoId = null; estado.sucio = true; actualizarEncabezadoEdicion(); guardarActual(true); }
+    if (!confirm('¿Cancelar este registro pendiente? Se conservarán sus datos en el historial de este dispositivo; se liberarán sus fotografías.')) return false;
+    let rec;
+    try {
+      rec = await dbGet(id);
+      if (!rec || rec.estado !== 'pendiente') return false;
+      const activo = estado.editandoId === id;
+      const data = activo ? leerDatos() : rec.data;
+      const fotos = activo ? estado.fotos : rec.fotos;
+      await dbPut({ ...rec, data, estado: 'descartado', descartadoEn: Date.now(), actualizado: Date.now(),
+        fotos: {}, evidenciasDescartadas: Object.fromEntries(FOTOS.map(f => [f.id, !!(fotos && fotos[f.id])])) });
+    } catch (e) { toast('No se pudo cancelar. El registro sigue pendiente.'); return false; }
+    if (estado.editandoId === id) { clearTimeout(temporizadorAuto); await cerrarCamara(); limpiarFormulario(); await borrarActual(); mostrarSeccion('form'); }
     emitir('eliminado', { refId: id });
     await refrescarPendientes();
-    toast('Pendiente eliminado.');
+    toast('Registro cancelado. Se conservó el historial.');
+    return true;
   }
 
   async function nuevoRegistro() {
@@ -648,7 +660,7 @@
   async function listarResumen() {
     if (!db) return null;
     try {
-      return (await dbTodos()).filter(r => r.estado === 'pendiente' || r.estado === 'completado').map(r => ({
+      return (await dbTodos()).filter(r => ['pendiente','completado','descartado'].includes(r.estado)).map(r => ({
         ref: r.id, registroId: (r.data && r.data.registroId) || undefined, estado: r.estado, resumen: resumenDe(r.data || {}, r.fotos || {})
       }));
     } catch (e) { return null; }
@@ -673,6 +685,7 @@
     contarPendientes, listarResumen, listarParaRecordatorios,
     /* Abre un pendiente guardado en el formulario (pide confirmación si hay un registro sin guardar). */
     abrirPendiente: id => continuarPendiente(id),
+    cancelarPendiente: id => eliminarPendiente(id),
     /* Solo lectura: nombres de lo que falta según la validación de este formulario (para comprobar paridad con el motor). */
     faltantesDe: (d, fotos) => faltantes(d || {}, fotos || {}).map(x => x.falta),
     alMostrar() { sincronizarListas(); refrescarPendientes(); },

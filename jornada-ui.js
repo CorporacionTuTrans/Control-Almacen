@@ -260,7 +260,7 @@
     try {
       const raw = localStorage.getItem(CLAVE_ALMACEN_BORRADORES);
       const lista = raw ? JSON.parse(raw) : [];
-      if (Array.isArray(lista)) almacen = lista.filter(d => d && d.id).map(d => ({ ref: d.id, registroId: d.data && d.data.registroId, estado: 'pendiente', resumen: resumenAlmacenBorrador(d.data || {}) }));
+      if (Array.isArray(lista)) almacen = lista.filter(d => d && d.id).map(d => ({ ref: d.id, registroId: d.data && d.data.registroId, estado: d.estado === 'descartado' ? 'descartado' : 'pendiente', resumen: resumenAlmacenBorrador(d.data || {}) }));
     } catch (e) { almacen = null; }
     try { combustible = window.tutransCombustible && window.tutransCombustible.listarResumen ? await window.tutransCombustible.listarResumen() : null; } catch (e) { combustible = null; }
     try { T.reconciliar({ almacen, combustible }); } catch (e) { /* sin espacio: la pantalla sigue mostrando lo ya guardado */ }

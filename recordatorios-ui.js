@@ -80,6 +80,7 @@
       ${oculto && motivo ? `<p class="rec-oculto">${motivo.tipo === 'pospuesto' ? 'Pospuesto hasta las ' + esc(hora(motivo.hasta)) : 'Cerrado por ahora'}. El registro sigue guardado.</p>` : ''}
       <div class="rec-botones">
         <button type="button" class="primary" data-rec="abrir">Continuar</button>
+        ${r.estado === 'pendiente' && r.ref_local ? '<button type="button" class="rec-enlace" style="color:#a02121" data-rec="cancelar-registro">Cancelar registro</button>' : ''}
         ${oculto ? '<button type="button" class="secondary" data-rec="reactivar">Volver a mostrar</button>'
                  : '<button type="button" class="secondary" data-rec="posponer">Más tarde</button><button type="button" class="rec-enlace" data-rec="cerrar">Cerrar aviso</button>'}
       </div></li>`;
@@ -222,13 +223,20 @@
     catch (e) { mensaje = { tipo: 'error', texto: 'No se pudo guardar tu preferencia (¿sin espacio en el celular?). El aviso seguirá visible. Tu registro no se modificó.' }; }
     refiltrar(); renderInicio();
   }
-  function alClick(ev) {
+  async function alClick(ev) {
     const b = ev.target.closest('[data-rec]');
     if (!b) return;
     const acc = b.dataset.rec;
     const cont = b.closest('[data-clave]');
     const rec = cont ? porClave(cont.dataset.clave) : null;
     if (acc === 'abrir' && rec) { ev.preventDefault(); abrir(rec); }
+    else if (acc === 'cancelar-registro' && rec && rec.estado === 'pendiente') {
+      ev.preventDefault(); b.disabled = true;
+      try {
+        const ok = rec.modulo === 'almacen' ? window.tutransCancelarPendienteAlmacen(rec.ref_local) : await window.tutransCombustible.cancelarPendiente(rec.ref_local);
+        if(ok) { mensaje = {tipo:'ok',texto:'Registro cancelado. Se conservó su historial en este dispositivo.'}; await refrescar(); renderInicio(); }
+      } finally { b.disabled = false; }
+    }
     else if (acc === 'posponer' && rec) { ev.preventDefault(); conEstado(() => estado.posponer(rec.clave), `Aviso pospuesto hasta las ${hora(new Date(Date.now() + R.HORAS_POSPONER_DEFECTO * 3600000).toISOString())}. Tu registro sigue guardado.`); }
     else if (acc === 'cerrar' && rec) { ev.preventDefault(); conEstado(() => estado.cerrar(rec.clave, rec.firma), 'Aviso cerrado. Tu registro sigue guardado y puedes retomarlo cuando quieras. Si sigue sin finalizar, te lo recordaremos como máximo mañana.'); }
     else if (acc === 'reactivar' && rec) { ev.preventDefault(); conEstado(() => estado.reactivar(rec.clave), 'El aviso volverá a mostrarse.'); }
@@ -246,7 +254,7 @@
   document.addEventListener('tutrans:actividad', ev => {
     const d = (ev && ev.detail) || {};
     if (!d.modulo) return;
-    if (d.accion === 'finalizado' || d.accion === 'nuevo') ocultarAvisos();
+    if (d.accion === 'finalizado' || d.accion === 'nuevo' || d.accion === 'eliminado') ocultarAvisos();
     clearTimeout(temporizador);
     temporizador = setTimeout(async () => {
       await refrescar();

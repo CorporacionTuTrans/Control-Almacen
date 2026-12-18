@@ -47,7 +47,7 @@
     const jornadas = T ? T.listarJornadas().map(j => ({ id: j.id, codigo: j.codigo, conductor: j.conductor, placa: j.placa, estado: j.estado })) : [];
 
     const borradores = leerJSON(CLAVE_BORRADORES, []);
-    const drafts = Array.isArray(borradores) ? borradores.filter(d => d && d.id) : [];
+    const drafts = Array.isArray(borradores) ? borradores.filter(d => d && d.id && d.estado !== "descartado") : [];
     const auto = leerJSON(CLAVE_AUTOGUARDADO, null);
     let cb = null;
     try { cb = C && C.listarParaRecordatorios ? await C.listarParaRecordatorios() : null; } catch (e) { cb = null; }

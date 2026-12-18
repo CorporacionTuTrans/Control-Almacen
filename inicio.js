@@ -49,7 +49,7 @@
   function contarPendientesAlmacen() {
     try {
       const lista = JSON.parse(localStorage.getItem(CLAVE_PENDIENTES_ALMACEN) || '[]');
-      return Array.isArray(lista) ? lista.length : 0;
+      return Array.isArray(lista) ? lista.filter(d => d && d.estado !== "descartado").length : 0;
     } catch (e) {
       return 0;
     }
@@ -142,6 +142,7 @@
   }
 
   window.addEventListener('hashchange', alCambiarHash);
+  document.addEventListener('tutrans:actividad', e => { if (vistaActual === 'inicio' && e.detail && e.detail.accion === 'eliminado') actualizarEstados(); });
   /* Al volver a la pestaña o a la app, el contador de pendientes se refresca. */
   window.addEventListener('focus', () => { if (vistaActual === 'inicio') actualizarEstados(); });
   window.addEventListener('pageshow', () => { if (vistaActual === 'inicio') actualizarEstados(); });
