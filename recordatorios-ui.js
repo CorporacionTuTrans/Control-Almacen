@@ -80,7 +80,7 @@
       ${oculto && motivo ? `<p class="rec-oculto">${motivo.tipo === 'pospuesto' ? 'Pospuesto hasta las ' + esc(hora(motivo.hasta)) : 'Cerrado por ahora'}. El registro sigue guardado.</p>` : ''}
       <div class="rec-botones">
         <button type="button" class="primary" data-rec="abrir">Continuar</button>
-        ${r.estado === 'pendiente' && r.ref_local ? '<button type="button" class="rec-enlace" style="color:#a02121" data-rec="cancelar-registro">Cancelar registro</button>' : ''}
+        ${(r.estado === 'pendiente' && r.ref_local || r.estado === 'en_curso') ? '<button type="button" class="rec-enlace" style="color:#a02121" data-rec="cancelar-registro">Cancelar registro</button>' : ''}
         ${oculto ? '<button type="button" class="secondary" data-rec="reactivar">Volver a mostrar</button>'
                  : '<button type="button" class="secondary" data-rec="posponer">Más tarde</button><button type="button" class="rec-enlace" data-rec="cerrar">Cerrar aviso</button>'}
       </div></li>`;
@@ -230,10 +230,11 @@
     const cont = b.closest('[data-clave]');
     const rec = cont ? porClave(cont.dataset.clave) : null;
     if (acc === 'abrir' && rec) { ev.preventDefault(); abrir(rec); }
-    else if (acc === 'cancelar-registro' && rec && rec.estado === 'pendiente') {
+    else if (acc === 'cancelar-registro' && rec && ['pendiente','en_curso'].includes(rec.estado)) {
       ev.preventDefault(); b.disabled = true;
       try {
-        const ok = rec.modulo === 'almacen' ? window.tutransCancelarPendienteAlmacen(rec.ref_local) : await window.tutransCombustible.cancelarPendiente(rec.ref_local);
+        const ref = rec.estado === 'en_curso' ? null : rec.ref_local;
+        const ok = rec.modulo === 'almacen' ? window.tutransCancelarPendienteAlmacen(ref, rec.registro_id) : await window.tutransCombustible.cancelarPendiente(ref, rec.registro_id);
         if(ok) { try { estado.eliminar(rec.clave); } catch(e) {} mensaje = {tipo:'ok',texto:'Registro cancelado y eliminado.'}; await refrescar(); renderInicio(); }
       } finally { b.disabled = false; }
     }
@@ -254,7 +255,7 @@
   document.addEventListener('tutrans:actividad', ev => {
     const d = (ev && ev.detail) || {};
     if (!d.modulo) return;
-    if (d.accion === 'eliminado') { try { ultimo.todos.filter(r=>r.modulo===d.modulo && r.ref_local===d.refId).forEach(r=>estado.eliminar(r.clave)); } catch(e) {} }
+    if (d.accion === 'eliminado') { try { ultimo.todos.filter(r=>r.modulo===d.modulo && ((d.refId && r.ref_local===d.refId)||(d.registroId && r.registro_id===d.registroId))).forEach(r=>estado.eliminar(r.clave)); } catch(e) {} }
     if (d.accion === 'finalizado' || d.accion === 'nuevo' || d.accion === 'eliminado') ocultarAvisos();
     clearTimeout(temporizador);
     temporizador = setTimeout(async () => {

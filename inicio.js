@@ -155,5 +155,12 @@
   setTimeout(() => clearInterval(esperaCombustible), 8000);
 
   /* Permite a otros módulos (Fase 3 en adelante) pedir una vista sin conocer los hashes. */
-  window.tutransIrA = nombre => { if (VISTAS[nombre]) location.hash = '#' + nombre; };
+  window.tutransIrA = (nombre, { reemplazar = false } = {}) => {
+    if (!Object.prototype.hasOwnProperty.call(VISTAS, nombre)) return;
+    if (reemplazar) {
+      try { history.replaceState(history.state, '', '#' + nombre); }
+      catch (e) { location.replace('#' + nombre); }
+      mostrar(nombre, { enfocar: true });
+    } else location.hash = '#' + nombre;
+  };
 })();

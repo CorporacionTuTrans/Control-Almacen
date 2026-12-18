@@ -54,6 +54,7 @@
   };
   let flujo = null, destinoCamara = null, tokenCamara = 0, temporizadorAuto = null, temporizadorToast = null;
   let urlsFallback = [];
+  let cancelando = false;
 
   /* ---------------------------------------------------------------- IndexedDB */
   function abrirDB() {
@@ -137,6 +138,7 @@
           <div class="actions">
             <button class="primary" type="submit" id="cbFinalizar">Compartir por WhatsApp y finalizar</button>
             <button class="secondary" type="button" id="cbGuardar">Guardar como pendiente</button>
+            <button type="button" class="secondary cb-peligro" id="cbCancelar">Cancelar registro pendiente</button>
           </div>
           <div class="cb-toast" id="cbToast" role="status" aria-live="polite"></div>
         </form>
@@ -380,10 +382,10 @@
     temporizadorAuto = setTimeout(() => guardarActual(conFotos), conFotos ? 0 : 350);
   }
   async function guardarActual(conFotos) {
-    if (!db) return;
+    if (!db || cancelando || (!estado.editandoId && !hayContenido())) return;
     try {
       await dbPut({ id: ID_ACTUAL, data: leerDatos(), editandoId: estado.editandoId, sucio: estado.sucio, actualizado: Date.now() });
-      if (conFotos) await dbPut({ id: ID_ACTUAL_FOTOS, fotos: { ...estado.fotos } });
+      if (conFotos && !cancelando) await dbPut({ id: ID_ACTUAL_FOTOS, fotos: { ...estado.fotos } });
     } catch (e) { avisoDb('No se pudo guardar el respaldo automático (¿sin espacio en el celular?). Guarda el registro como pendiente o complétalo cuanto antes.'); }
   }
   async function borrarActual() {
@@ -501,21 +503,36 @@
       toast('Pendiente recuperado con sus fotografías. Completa lo que falta.');
     } catch (e) { toast('No se pudo abrir el pendiente.'); }
   }
-  async function eliminarPendiente(id) {
-    if (!confirm('¿Cancelar este registro pendiente? Se eliminará definitivamente con sus fotografías y volverás al inicio.')) return false;
+  async function eliminarPendiente(id = null, registroEsperado = null) {
+    if (cancelando) return false;
+    const esActual = id === null || id === ID_ACTUAL;
+    if (esActual && registroEsperado && $('cbRegistroId').value !== registroEsperado) { toast('El formulario cambió. Actualiza los recordatorios.'); return false; }
+    if (esActual) id = estado.editandoId;
+    const activo = esActual || estado.editandoId === id;
+    if (!confirm('¿Cancelar este registro? Se eliminarán definitivamente sus datos y fotografías y volverás al inicio.')) return false;
+    cancelando = true;
+    let registroId = activo ? $('cbRegistroId').value : null;
     try {
-      const rec = await dbGet(id);
-      if (!rec || rec.estado !== 'pendiente') return false;
-      // Una sola transacción: borrar registro y, si corresponde, su respaldo automático.
-      await transaccion('readwrite', s => {
-        s.delete(id);
-        if (estado.editandoId === id) { s.delete(ID_ACTUAL); s.delete(ID_ACTUAL_FOTOS); }
+      if (id) {
+        const rec = await dbGet(id);
+        if (!rec || rec.estado !== 'pendiente') { toast('No se puede cancelar un registro ya finalizado o inexistente.'); return false; }
+        if (!activo) registroId = rec.data && rec.data.registroId;
+      }
+      if (activo) clearTimeout(temporizadorAuto);
+      if (db) await transaccion('readwrite', s => {
+        if (id) s.delete(id);
+        if (activo) { s.delete(ID_ACTUAL); s.delete(ID_ACTUAL_FOTOS); }
       });
     } catch (e) { toast('No se pudo cancelar. El registro sigue pendiente.'); return false; }
-    if (estado.editandoId === id) { clearTimeout(temporizadorAuto); await cerrarCamara(); limpiarFormulario(); await borrarActual(); mostrarSeccion('form'); }
-    emitir('eliminado', { refId: id });
+    finally { cancelando = false; }
+    if (activo) {
+      cancelando = true;
+      try { await cerrarCamara(); limpiarFormulario(); liberarFallback(); mostrarSeccion('form'); }
+      finally { cancelando = false; }
+    }
+    emitir('eliminado', { refId: id, registroId });
+    if (window.tutransIrA) window.tutransIrA('inicio', { reemplazar: true }); else location.replace('#inicio');
     await refrescarPendientes();
-    location.replace('#inicio');
     return true;
   }
 
@@ -619,6 +636,7 @@
     $('cbAhora').addEventListener('click', () => { const d = new Date(); $('cbHora').value = `${pad(d.getHours())}:${pad(d.getMinutes())}`; autoguardar(false); });
     $('cbGuardar').addEventListener('click', guardarPendiente);
     $('cbNuevo').addEventListener('click', nuevoRegistro);
+    $('cbCancelar').addEventListener('click', () => eliminarPendiente());
     $('cbCapturar').addEventListener('click', capturarFoto);
     $('cbCerrarCamara').addEventListener('click', cerrarCamara);
     RAIZ.querySelectorAll('[data-tomar]').forEach(b => b.addEventListener('click', () => abrirCamara(b.dataset.tomar)));
@@ -685,7 +703,7 @@
     contarPendientes, listarResumen, listarParaRecordatorios,
     /* Abre un pendiente guardado en el formulario (pide confirmación si hay un registro sin guardar). */
     abrirPendiente: id => continuarPendiente(id),
-    cancelarPendiente: id => eliminarPendiente(id),
+    cancelarPendiente: (id, registroId) => eliminarPendiente(id, registroId),
     /* Solo lectura: nombres de lo que falta según la validación de este formulario (para comprobar paridad con el motor). */
     faltantesDe: (d, fotos) => faltantes(d || {}, fotos || {}).map(x => x.falta),
     alMostrar() { sincronizarListas(); refrescarPendientes(); },

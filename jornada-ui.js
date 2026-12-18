@@ -200,8 +200,9 @@
       return;
     }
     if (d.accion === 'eliminado') {
-      const a = d.refId && T.actividadPorRef(m, d.refId);
-      if (a) T.marcarDescartada(a.id);
+      const a = (d.refId && T.actividadPorRef(m, d.refId)) || (d.registroId && T.obtenerActividad(d.registroId));
+      if (a && a.modulo === m && a.estado !== 'completado') T.marcarDescartada(a.id);
+      estadoBloque[m] = { modo: 'inicio' };
       return;
     }
     const id = d.registroId && T.esUUID(d.registroId) ? d.registroId : registroId(m);
