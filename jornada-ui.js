@@ -27,7 +27,8 @@
   const CLAVE_ALMACEN_BORRADORES = 'tutrans_almacen_borradores_v1';   /* solo lectura */
 
   const ERRORES = {
-    JORNADA_CERRADA: 'Esa jornada está cerrada. Reábrela desde Jornada para vincular registros.',
+    JORNADA_CERRADA: 'Esa jornada no está abierta. Solo se puede vincular a una jornada abierta.',
+    JORNADA_CANCELADA: 'La jornada ya está cancelada y no se puede reabrir.',
     JORNADA_ORIGEN_CERRADA: 'La jornada actual de este registro está cerrada. Reábrela desde Jornada para cambiarlo.',
     ALMACENAMIENTO_NO_DISPONIBLE: 'No se pudo guardar en este celular (¿sin espacio?). No se hizo ningún cambio.',
     DATOS_INCOMPLETOS: 'Faltan el conductor o la unidad.'
@@ -99,7 +100,7 @@
   function htmlConfirmarVinculo(resumen, j, etiqueta) {
     return `<div class="j-confirmar"><p><strong>¿Vincular ${esc(etiqueta)} a la jornada ${esc(j.codigo)}?</strong><br><span class="j-sub">${esc(j.conductor)} · ${esc(j.placa)}</span></p>
       ${htmlAdvertencias(T.advertencias(resumen, j))}
-      <div class="j-botones"><button type="button" class="primary" data-j="confirmar" data-jid="${j.id}">Sí, vincular a ${esc(j.codigo)}</button><button type="button" class="secondary" data-j="cancelar">Cancelar</button></div></div>`;
+      <div class="j-botones"><button type="button" class="primary" data-j="confirmar" data-jid="${j.id}">Sí, vincular a ${esc(j.codigo)}</button><button type="button" class="secondary" data-j="cancelar">Volver</button></div></div>`;
   }
 
   /* ================================================================== bloque dentro de cada formulario */
@@ -117,16 +118,16 @@
 
     if (v && v.jornada) {
       const j = v.jornada, abierta = j.estado === 'abierta';
-      if (e.modo === 'elegir') cuerpo = htmlElegir(f.resumen, j.id) + '<div class="j-botones"><button type="button" class="secondary" data-j="cancelar">Cancelar</button></div>';
+      if (e.modo === 'elegir') cuerpo = htmlElegir(f.resumen, j.id) + '<div class="j-botones"><button type="button" class="secondary" data-j="cancelar">Volver</button></div>';
       else if (e.modo === 'confirmar') cuerpo = htmlConfirmarVinculo(f.resumen, T.obtenerJornada(e.jid), etiqueta);
-      else if (e.modo === 'quitar') cuerpo = `<div class="j-confirmar"><p><strong>¿Quitar este registro de la jornada ${esc(j.codigo)}?</strong><br><span class="j-sub">El vínculo queda guardado en el historial.</span></p><div class="j-botones"><button type="button" class="primary" data-j="quitar-confirmar">Sí, quitar</button><button type="button" class="secondary" data-j="cancelar">Cancelar</button></div></div>`;
+      else if (e.modo === 'quitar') cuerpo = `<div class="j-confirmar"><p><strong>¿Quitar este registro de la jornada ${esc(j.codigo)}?</strong><br><span class="j-sub">El vínculo queda guardado en el historial.</span></p><div class="j-botones"><button type="button" class="primary" data-j="quitar-confirmar">Sí, quitar</button><button type="button" class="secondary" data-j="cancelar">Volver</button></div></div>`;
       else cuerpo = `<div class="jb-vinculado"><span class="j-codigo">${esc(j.codigo)}</span><span>${esc(j.conductor)} · ${esc(j.placa)}</span>${abierta ? '' : '<span class="j-chip j-chip--cerrada">Cerrada</span>'}</div>
         ${j.aviso_24h && abierta ? '<p class="jb-ayuda">Esta jornada lleva más de 24 horas abierta (solo es un aviso).</p>' : ''}
         ${abierta ? '<div class="j-botones"><button type="button" class="secondary" data-j="cambiar">Cambiar de jornada</button><button type="button" class="j-enlace" data-j="quitar">Quitar vínculo</button></div>'
                   : '<p class="jb-ayuda">La jornada está cerrada: este vínculo no se puede modificar. Reábrela desde Jornada.</p>'}`;
     } else {
       const n = T.listarJornadas({ estado: 'abierta' }).length;
-      if (e.modo === 'elegir') cuerpo = htmlElegir(f.resumen, null) + '<div class="j-botones"><button type="button" class="secondary" data-j="cancelar">Cancelar</button></div>';
+      if (e.modo === 'elegir') cuerpo = htmlElegir(f.resumen, null) + '<div class="j-botones"><button type="button" class="secondary" data-j="cancelar">Volver</button></div>';
       else if (e.modo === 'confirmar') cuerpo = htmlConfirmarVinculo(f.resumen, T.obtenerJornada(e.jid), etiqueta);
       else if (e.modo === 'crear') {
         const r = f.resumen, completo = r.conductor && r.placa;
@@ -136,7 +137,7 @@
           : `<div class="j-confirmar"><p><strong>Se creará una jornada nueva</strong> para ${esc(r.conductor)} · ${esc(r.placa)}, y ${esc(etiqueta)} se vinculará a ella.</p>
              ${dup ? `<p class="j-adv-uno">Ya hay una jornada abierta con estos datos: <strong>${esc(dup.codigo)}</strong>.</p>` : ''}
              <div class="j-botones">${dup ? `<button type="button" class="primary" data-j="seleccionar" data-jid="${dup.id}">Usar ${esc(dup.codigo)}</button><button type="button" class="secondary" data-j="crear-confirmar">Crear otra de todos modos</button>`
-                                          : '<button type="button" class="primary" data-j="crear-confirmar">Crear jornada y vincular</button>'}<button type="button" class="j-enlace" data-j="cancelar">Cancelar</button></div></div>`;
+                                          : '<button type="button" class="primary" data-j="crear-confirmar">Crear jornada y vincular</button>'}<button type="button" class="j-enlace" data-j="cancelar">Volver</button></div></div>`;
       } else if (e.modo === 'despues') {
         cuerpo = '<p class="jb-ayuda">Sin jornada por ahora. Puedes seguir trabajando y vincular este registro después desde Jornada. No se pierde nada.</p><div class="j-botones"><button type="button" class="secondary" data-j="vincular-abierta">Elegir jornada</button></div>';
       } else {
@@ -267,7 +268,7 @@
   }
 
   /* ================================================================== pantalla #jornada */
-  const P = { crear: false, valConductor: '', valUnidad: '', error: '', errorAccion: '', dup: null, sel: null, historial: new Set(), cerradas: new Set(), mensaje: '' };
+  const P = { crear: false, valConductor: '', valUnidad: '', error: '', errorAccion: '', dup: null, sel: null, historial: new Set(), cerradas: new Set(), verCanceladas: false, mensaje: '' };
 
   function opcionesDe(origenId, vacio) {
     const o = $(origenId);
@@ -306,7 +307,7 @@
         ${!unido ? `<button type="button" class="secondary j-vincular" data-j="p-vincular" data-aid="${a.id}">Vincular a una jornada</button>` : ''}
       </div>${histHtml}
       ${sel ? `<div class="j-selector">${sel.modo === 'confirmar' ? htmlConfirmarVinculo(resumenDeActividad(a), T.obtenerJornada(sel.jid), 'este registro').replace('data-j="confirmar"', 'data-j="p-confirmar" data-aid="' + a.id + '"').replace('data-j="cancelar"', 'data-j="p-cancelar"')
-                                                                    : htmlElegir(resumenDeActividad(a), sel.excluir).replace(/data-j="seleccionar"/g, 'data-j="p-seleccionar" data-aid="' + a.id + '"') + '<div class="j-botones"><button type="button" class="secondary" data-j="p-cancelar">Cancelar</button></div>'}</div>` : ''}
+                                                                    : htmlElegir(resumenDeActividad(a), sel.excluir).replace(/data-j="seleccionar"/g, 'data-j="p-seleccionar" data-aid="' + a.id + '"') + '<div class="j-botones"><button type="button" class="secondary" data-j="p-cancelar">Volver</button></div>'}</div>` : ''}
     </li>`;
   }
 
@@ -328,7 +329,8 @@
         ${huecos.map(t => `<li class="j-hueco"><div><strong>${t === 'COMBUSTIBLE' ? 'Combustible' : 'Almacén · ' + TIPO[t]}</strong><div class="j-sub">Aún sin actividad</div></div>
           <button type="button" class="secondary" data-j="registrar" data-jid="${j.id}" data-tipo="${t}">Registrar</button></li>`).join('')}</ul>
       <div class="j-botones">${abierta ? `<button type="button" class="secondary" data-j="cerrar" data-jid="${j.id}">Cerrar jornada</button>`
-                                       : `<button type="button" class="secondary" data-j="reabrir" data-jid="${j.id}">Reabrir jornada</button>`}</div>
+                                       : `<button type="button" class="secondary" data-j="reabrir" data-jid="${j.id}">Reabrir jornada</button>`}
+        <button type="button" class="secondary j-peligro" data-j="cancelar-jornada" data-jid="${j.id}">Cancelar jornada</button></div>
     </article>`;
   }
 
@@ -346,6 +348,7 @@
     const raiz = $('jRaiz');
     if (!raiz) return;
     const abiertas = T.listarJornadas({ estado: 'abierta' }), cerradas = T.listarJornadas({ estado: 'cerrada' });
+    const canceladas = T.listarJornadas({ estado: 'cancelada' });
     const sueltas = T.actividadesSinJornada();
     const dup = P.dup ? T.obtenerJornada(P.dup) : null;
     const avisoDatos = T.avisoLectura();
@@ -362,7 +365,7 @@
           <div class="field"><label for="jUnidad">Unidad y placa *</label><select id="jUnidad">${opcionesDe('unidadAsignada', 'Seleccionar unidad')}</select></div>
           ${P.error ? `<p class="j-error" role="alert">${esc(P.error)}</p>` : ''}
           ${dup ? `<p class="j-adv-uno">Ya hay una jornada abierta con estos datos: <strong>${esc(dup.codigo)}</strong>.</p>` : ''}
-          <div class="j-botones"><button type="button" class="primary" data-j="p-crear">${dup ? 'Crear otra de todos modos' : 'Iniciar jornada'}</button><button type="button" class="secondary" data-j="p-crear-cancelar">Cancelar</button></div>`
+          <div class="j-botones"><button type="button" class="primary" data-j="p-crear">${dup ? 'Crear otra de todos modos' : 'Iniciar jornada'}</button><button type="button" class="secondary" data-j="p-crear-cancelar">Volver</button></div>`
         : '<button type="button" class="primary j-ancho" data-j="p-crear-abrir">Iniciar jornada</button>'}
       </section>
       <h3 class="j-h3">Jornadas abiertas (${abiertas.length})</h3>
@@ -376,7 +379,11 @@
       ${cerradas.length ? cerradas.map(j => P.cerradas.has(j.id)
           ? htmlJornada(j) + `<button type="button" class="j-enlace" data-j="ver-cerrada" data-jid="${j.id}">Ocultar ${esc(j.codigo)}</button>`
           : `<button type="button" class="j-cerrada-fila" data-j="ver-cerrada" data-jid="${j.id}"><span class="j-codigo">${esc(j.codigo)}</span><span class="j-sub">${esc(j.conductor)} · ${esc(j.placa)} · cerrada ${esc(fmt(j.eventos[j.eventos.length - 1].en))}</span></button>`).join('')
-        : '<p class="j-vacio">Todavía no hay jornadas cerradas.</p>'}`;
+        : '<p class="j-vacio">Todavía no hay jornadas cerradas.</p>'}
+      <section class="j-panel" aria-label="Historial de jornadas canceladas">
+        <button type="button" class="j-cerrada-fila" data-j="ver-canceladas" aria-expanded="${P.verCanceladas}"><strong>Historial de jornadas canceladas (${canceladas.length})</strong><span class="j-sub">${P.verCanceladas ? 'Ocultar historial' : 'Ver historial'}</span></button>
+        ${P.verCanceladas ? (canceladas.length ? canceladas.map(j => `<div class="j-cerrada-fila"><span class="j-codigo">${esc(j.codigo)} · Cancelada</span><span class="j-sub">${esc(j.conductor)} · ${esc(j.placa)} · ${esc(fmt(j.eventos[j.eventos.length-1].en))}</span></div>`).join('') : '<p class="j-vacio">No hay jornadas canceladas.</p>') : ''}
+      </section>`;
     if (P.crear) { $('jConductor').value = P.valConductor; $('jUnidad').value = P.valUnidad; }
   }
 
@@ -409,6 +416,21 @@
         const j = T.obtenerJornada(jid);
         if (confirm(`¿Reabrir la jornada ${j.codigo}? Se conserva todo su historial.`)) { T.reabrirJornada(jid); return afterAccion(`Jornada ${j.codigo} reabierta.`); }
       }
+      else if (acc === 'cancelar-jornada') {
+        const j = T.obtenerJornada(jid);
+        if (!j || j.estado === 'cancelada') return;
+        const n = T.actividadesDeJornada(jid).length;
+        const texto = n ? ` Los ${n} registros relacionados quedarán sin jornada y conservarán sus datos y pendientes. Podrás vincularlos a otra jornada.` : '';
+        if (confirm(`¿Cancelar la jornada ${j.codigo}? Desaparecerá de las jornadas abiertas y cerradas, pero se conservará en el historial. No podrás reabrirla.${texto}`)) {
+          T.cancelarJornada(jid, { confirmadoPorConductor: true });
+          P.sel = null; P.cerradas.delete(jid);
+          Object.keys(MOD).forEach(m => { estadoBloque[m] = { modo: 'inicio' }; renderBloque(m); });
+          try { if (typeof render === 'function') render(); } catch(e) { /* sin acción */ }
+          try { if (RU()) RU().refrescar().then(renderPantalla).catch(()=>{}); } catch(e) { /* sin acción */ }
+          return afterAccion(`Jornada ${j.codigo} cancelada. Sus registros se conservaron.`);
+        }
+      }
+      else if (acc === 'ver-canceladas') P.verCanceladas = !P.verCanceladas;
       else if (acc === 'ver-cerrada') { P.cerradas.has(jid) ? P.cerradas.delete(jid) : P.cerradas.add(jid); }
       else if (acc === 'historial') { P.historial.has(aid) ? P.historial.delete(aid) : P.historial.add(aid); }
       else if (acc === 'p-vincular') P.sel = { aid, modo: 'elegir', excluir: null };

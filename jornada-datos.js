@@ -99,8 +99,8 @@
 
   /* ------------------------------------------------------------------ jornadas */
   const ultimoEvento = j => j.eventos[j.eventos.length - 1];
-  const estadoDe = j => (ultimoEvento(j).tipo === 'cerrada' ? 'cerrada' : 'abierta');
-  const vigenteDesde = j => { for (let i = j.eventos.length - 1; i >= 0; i--) if (j.eventos[i].tipo !== 'cerrada') return j.eventos[i].en; return j.creada_en; };
+  const estadoDe = j => (['cerrada','cancelada'].includes(ultimoEvento(j).tipo) ? ultimoEvento(j).tipo : 'abierta');
+  const vigenteDesde = j => { for (let i = j.eventos.length - 1; i >= 0; i--) if (['abierta','reabierta'].includes(j.eventos[i].tipo)) return j.eventos[i].en; return j.creada_en; };
   function vista(j) {
     const c = clon(j);
     c.estado = estadoDe(j);
@@ -128,6 +128,7 @@
       const j = s.jornadas.find(x => x.id === id);
       if (!j) throw new Error('JORNADA_NO_EXISTE');
       const actual = estadoDe(j);
+      if (actual === 'cancelada') throw new Error('JORNADA_CANCELADA');
       if (tipo === 'cerrada' && actual === 'cerrada') throw new Error('YA_CERRADA');
       if (tipo === 'reabierta' && actual === 'abierta') throw new Error('YA_ABIERTA');
       j.eventos.push({ id: uuid(), tipo, en: ahora(), motivo: motivo || null });
@@ -136,6 +137,23 @@
   }
   const cerrarJornada = (id, motivo) => cambiarEstadoJornada(id, 'cerrada', motivo);
   const reabrirJornada = (id, motivo) => cambiarEstadoJornada(id, 'reabierta', motivo);
+
+  /* La cancelación es una anulación, no un borrado. Revoca los vínculos vigentes
+     de forma atómica; no cambia ni elimina los registros de almacén o combustible. */
+  function cancelarJornada(id, { confirmadoPorConductor = false } = {}) {
+    if (confirmadoPorConductor !== true) throw new Error('FALTA_CONFIRMACION');
+    return vista(mutar(s => {
+      const j = s.jornadas.find(x => x.id === id);
+      if (!j) throw new Error('JORNADA_NO_EXISTE');
+      if (estadoDe(j) === 'cancelada') throw new Error('JORNADA_CANCELADA');
+      const instante = ahora();
+      j.eventos.push({ id: uuid(), tipo: 'cancelada', en: instante, motivo: 'cancelada por el conductor' });
+      s.vinculos.filter(v => v.jornada_id === id && !v.revocado_en).forEach(v => {
+        v.revocado_en = instante; v.motivo = 'jornada cancelada';
+      });
+      return j;
+    }));
+  }
 
   function listarJornadas({ estado } = {}) {
     const lista = leer().jornadas.map(vista);
@@ -327,6 +345,7 @@
     s.vinculos.forEach(v => {
       if (!ids.has(v.actividad_id)) p.push('vínculo a actividad inexistente');
       if (!s.jornadas.some(j => j.id === v.jornada_id)) p.push('vínculo a jornada inexistente');
+      if (!v.revocado_en && s.jornadas.some(j => j.id === v.jornada_id && estadoDe(j) === 'cancelada')) p.push('vínculo vigente a jornada cancelada');
       if (!v.revocado_en) vig[v.actividad_id] = (vig[v.actividad_id] || 0) + 1;
       if (v.confirmado !== true) p.push('vínculo sin confirmación');
     });
@@ -338,7 +357,7 @@
     CLAVE, CLAVE_RESPALDO, HORAS_AVISO, TIPOS,
     uuid, esUUID,
     avisoLectura: () => avisoLectura,
-    crearJornada, cerrarJornada, reabrirJornada, listarJornadas, obtenerJornada,
+    crearJornada, cerrarJornada, reabrirJornada, cancelarJornada, listarJornadas, obtenerJornada,
     registrarActividad, obtenerActividad, actividadPorRef, marcarDescartada, reconciliar,
     vincular, quitarVinculo, vinculoVigenteDe, historialVinculos, actividadesDeJornada, actividadesSinJornada,
     advertencias, coincide, lineaMensaje, resumenInicio, exportarParaMigracion, verificarIntegridad
