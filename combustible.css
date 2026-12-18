@@ -1,0 +1,69 @@
+/* TUTRANS · Fase 3 · Estilos del módulo Control de combustible (prefijo cb-).
+   Reutiliza las clases base del formulario de almacén: .panel .field .section .hint .small .actions
+   .primary .secondary .now .time-row .photo-preview .km-box. */
+
+#cbRaiz{display:grid;gap:14px}
+#cbRaiz .cb-panel{margin:0}
+
+.cb-aviso{background:var(--tt-amber-soft,#fdf0dc);border:1px solid #efd0a0;color:#5c3a05;border-radius:12px;padding:12px 14px;font-size:13.5px;line-height:1.5}
+.cb-alerta{background:#fdecec;border:1px solid #f0b9b9;color:#7a1f1f;border-radius:12px;padding:12px 14px;font-size:13.5px;line-height:1.5}
+
+.cb-cabecera{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.cb-cabecera{margin-bottom:12px}
+.cb-cabecera h2{margin:0}
+.cb-cabecera .cb-enlace{white-space:nowrap}
+.cb-enlace{background:none;border:0;padding:0 6px;min-height:44px;font:inherit;font-size:13.5px;font-weight:700;color:#23364a;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.cb-enlace:focus-visible{outline:3px solid #8ed9ca;outline-offset:2px;border-radius:6px}
+.cb-peligro{color:#a02121}
+.cb-boton-enlace{display:block;text-align:center;text-decoration:none}
+
+.cb-estado-edicion{margin:0 0 14px;padding:9px 12px;border-radius:10px;background:#eef4ff;border:1px solid #c9dafc;color:#1d3d7a;font-size:13px}
+.cb-recuperado{margin:0 0 14px;padding:9px 12px;border-radius:10px;background:var(--tt-green-soft,#e3f5ee);border:1px solid #b9e2d2;color:#0a5c49;font-size:13px}
+
+textarea{width:100%;border:1px solid #cfd9e3;border-radius:9px;padding:11px 12px;background:#fff;font:inherit;font-size:14px;color:#172b43;resize:vertical;min-height:84px}
+textarea:focus{outline:2px solid #8ed9ca;border-color:#8ed9ca}
+.cb-medida{max-width:128px;flex:0 0 auto}
+#cbRaiz [aria-invalid="true"]{border-color:#c0392b;background:#fff7f6}
+
+/* Fotografías */
+.cb-foto{border:1.5px dashed #d9b27a;background:#fffaf2;border-radius:14px;padding:14px;margin:0 0 14px}
+.cb-foto--lista{border:1.5px solid #9fd4c1;background:#f3fbf7}
+.cb-foto--falta{border-color:#c0392b;background:#fff7f6}
+.cb-foto-cab{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.cb-foto-titulo{font-size:14px;font-weight:750;color:#172b43}
+.cb-foto-estado{flex:0 0 auto;padding:3px 10px;border-radius:30px;font-size:12px;font-weight:800;background:#fdf0dc;color:#8a4b00}
+.cb-foto--lista .cb-foto-estado{background:#d8f1e8;color:#0a5c49}
+.cb-foto .small{margin:4px 0 10px}
+.cb-btn-foto{width:100%;min-height:46px;margin-top:10px}
+.cb-vista{display:block;width:100%;max-height:240px}
+.cb-vista[hidden]{display:none}
+.cb-camara[hidden],.cb-panel[hidden],.cb-aviso[hidden],.cb-alerta[hidden],.cb-errores[hidden]{display:none}
+.cb-camara{margin:10px 0 0}
+#cbCamaraVideo{width:100%;max-height:62vh;background:#111;border-radius:10px;display:block}
+
+.cb-errores{margin-top:16px;padding:12px 14px;border-radius:12px;background:#fdecec;border:1px solid #f0b9b9;color:#7a1f1f;font-size:13.5px}
+.cb-errores ul{margin:6px 0 0;padding-left:20px;line-height:1.6}
+.cb-toast{margin-top:12px;min-height:20px;font-size:13.5px;line-height:1.5;color:#0a5c49;font-weight:650}
+
+/* Pendientes */
+.cb-lista{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.cb-item{display:grid;gap:10px;padding:13px 14px;border:1px solid #dfe6ee;border-radius:13px;background:#fff}
+.cb-item--activo{border-color:#8ed9ca;background:#f3fbf7}
+.cb-item-texto{display:grid;gap:3px;font-size:13.5px;color:#4a5b70}
+.cb-item-texto strong{font-size:15px;color:#172b43}
+.cb-faltan{color:#8a4b00;font-weight:700}
+.cb-completo{color:#0a5c49;font-weight:700}
+.cb-item-acciones{display:flex;align-items:center;gap:8px}
+.cb-item-acciones .secondary{flex:1;min-height:44px}
+
+/* Pasos alternos y confirmación */
+.cb-pasos{margin:0 0 14px;padding-left:22px;display:grid;gap:14px;font-size:14px;line-height:1.5}
+.cb-pasos button{display:block;width:100%;margin-top:8px;min-height:46px}
+.cb-descargas{display:grid;gap:8px;margin-top:8px}
+.cb-descarga{display:block;text-align:center;padding:12px;border:1px solid #cad7e3;border-radius:10px;background:#fff;color:#23364a;font-weight:700;text-decoration:none}
+.cb-completado{text-align:left}
+.cb-check{display:grid;place-items:center;width:52px;height:52px;border-radius:50%;background:#d8f1e8;color:#0a5c49;font-size:28px;font-weight:800;margin-bottom:10px}
+.cb-resumen{margin:0 0 14px;display:grid;gap:8px}
+.cb-resumen div{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid #e8edf2;font-size:14px}
+.cb-resumen dt{color:#5b6b7f}
+.cb-resumen dd{margin:0;font-weight:700;color:#172b43;text-align:right}

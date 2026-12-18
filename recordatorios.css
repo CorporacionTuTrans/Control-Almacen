@@ -1,0 +1,60 @@
+/* TUTRANS · Fase 5 · Estilos de recordatorios (prefijo rec-). Siempre texto además de color. */
+.rec-franja{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;background:#fff7e0;border-bottom:1px solid #efd9a6;color:#5c3a05;font-size:13.5px;line-height:1.4}
+.rec-franja[hidden]{display:none}
+.rec-franja-botones{display:flex;align-items:center;gap:6px;flex:0 0 auto}
+.rec-franja-ver{min-height:36px;padding:0 12px;border:1px solid #d9b27a;border-radius:9px;background:#fff;font:inherit;font-weight:700;color:#5c3a05;cursor:pointer}
+.rec-franja-x{min-width:36px;min-height:36px;border:0;border-radius:9px;background:transparent;font-size:22px;line-height:1;color:#5c3a05;cursor:pointer}
+.rec-franja button:focus-visible{outline:3px solid #8ed9ca;outline-offset:2px}
+
+.rec-inicio:empty{display:none}
+.rec-inicio{display:grid;gap:12px;margin:0 0 16px}
+.rec-panel{background:#fff;border:1.5px solid #efd9a6;border-radius:16px;padding:14px}
+.rec-cab{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.rec-cab h2{margin:0;font-size:18px;color:#152339}
+.rec-contador{min-width:28px;padding:2px 9px;border-radius:30px;background:#a85a05;color:#fff;font-weight:800;font-size:13px;text-align:center}
+.rec-intro{margin:6px 0 10px;font-size:13.5px;line-height:1.5;color:#4a5b70}
+.rec-lista{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.rec-item{border:1px solid #e6dcc3;border-left-width:5px;border-radius:12px;padding:11px 12px;background:#fffdf7}
+.rec-item--combustible{border-left-color:#a85a05}
+.rec-item--almacen{border-left-color:#087f65}
+.rec-item-cab{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+.rec-item-cab strong{font-size:15px;color:#152339}
+.rec-jornada{padding:2px 9px;border-radius:8px;background:#e6edf5;color:#152339;font-size:12px;font-weight:800}
+.rec-jornada--sin{background:#eef2f6;color:#4c5d70;font-weight:700}
+.rec-sub{margin:2px 0 6px;font-size:13px;color:#5b6b7f}
+.rec-faltan{margin:4px 0 6px;padding-left:20px;font-size:14px;line-height:1.55;color:#6b4300;font-weight:600}
+.rec-completo{margin:4px 0 6px;font-size:14px;font-weight:700;color:#0a5c49}
+.rec-cierre{margin:4px 0 8px;font-size:13px;color:#4a5b70}
+.rec-nota,.rec-oculto{margin:0 0 8px;font-size:12.5px;color:#4a5b70}
+.rec-botones{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.rec-botones .primary,.rec-botones .secondary{flex:1 1 auto;min-height:44px}
+.rec-enlace{background:none;border:0;padding:0 8px;min-height:44px;font:inherit;font-size:13.5px;font-weight:700;color:#23364a;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.rec-enlace:focus-visible{outline:3px solid #8ed9ca;outline-offset:2px;border-radius:8px}
+.rec-ocultos{display:grid;gap:8px}
+.rec-info{margin:0;padding:10px 12px;border-radius:12px;background:#eef4ff;color:#1d3d7a;font-size:13px;line-height:1.5}
+.rec-ok{margin:0;padding:9px 12px;border-radius:12px;background:#e3f5ee;color:#0a5c49;font-size:13px}
+.rec-error{margin:0;padding:9px 12px;border-radius:12px;background:#fdecec;color:#7a1f1f;font-size:13px}
+
+/* Aviso dentro del formulario al guardar un pendiente */
+.rec-aviso-caja[hidden]{display:none}
+.rec-aviso-caja{margin-top:12px}
+.rec-aviso{padding:12px 14px;border-radius:12px;background:#fff7e0;border:1px solid #efd9a6;color:#5c3a05;font-size:13.5px;line-height:1.5}
+.rec-aviso p{margin:4px 0}
+.rec-aviso ul{margin:4px 0 6px;padding-left:20px;font-weight:600}
+
+/* Resaltado temporal de lo que falta */
+.rec-resaltar{outline:3px solid #f0b429;outline-offset:3px;border-radius:10px;background:#fffbe9;transition:background .3s}
+@media(prefers-reduced-motion:reduce){.rec-resaltar{transition:none}}
+
+/* Pantalla de jornadas: resumen y actividades por iniciar (opcional) */
+.j-resumen{display:grid;gap:8px;background:#fff;border:1px solid #dfe6ee;border-radius:16px;padding:12px 14px}
+.j-resumen-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center}
+.j-resumen-grid div{display:grid;gap:2px;padding:8px 4px;border-radius:12px;background:#f3f6fa}
+.j-resumen-grid strong{font-size:22px;color:#152339}
+.j-resumen-grid span{font-size:12px;color:#4a5b70;font-weight:700}
+.j-resumen-grid .j-r-pend strong{color:#8a4b00}
+.j-resumen-grid .j-r-comp strong{color:#0a5c49}
+.j-estado-linea{margin:0 0 6px;font-size:13px;color:#4a5b70}
+.j-vacia{margin:6px 0;padding:10px 12px;border-radius:12px;background:#f3f6fa;font-size:13.5px;line-height:1.5;color:#3a4857}
+.j-opcional{list-style:none;margin:2px 0 -2px;font-size:12.5px;font-weight:700;color:#5b6b7f}
+.j-faltan-lista{margin:3px 0 0;padding-left:18px;font-size:13px;font-weight:700;color:#8a4b00}

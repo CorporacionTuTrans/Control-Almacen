@@ -1,0 +1,346 @@
+/* TUTRANS · Fase 4 · Capa de datos LOCAL de jornadas (sin DOM, sin red, sin Supabase).
+ *
+ * Una JORNADA agrupa actividades de combustible y de almacén. No hay relación directa entre un registro de
+ * combustible y uno de almacén: ambos se vinculan a una jornada. Una jornada admite 0..N actividades.
+ *
+ * Almacenamiento: UNA clave nueva de localStorage, "tutrans_jornadas_v1", con cuatro colecciones que
+ * reflejan las tablas previstas para Supabase (Fase 6):
+ *     jornadas · actividades · vinculos        (y eventos de apertura/cierre dentro de cada jornada)
+ * Se usa una sola clave para que cada operación se guarde de forma atómica (todo o nada).
+ * No se tocan las claves de almacén ni el IndexedDB de combustible.
+ *
+ * Reglas que esta capa garantiza:
+ *   - Nunca se borra información: se revoca, se cierra o se descarta, y todo queda en el historial.
+ *   - Una actividad tiene como máximo UN vínculo vigente.
+ *   - Vincular exige confirmación explícita (confirmadoPorConductor: true). Nada se vincula por coincidencia.
+ *   - Una jornada cerrada no recibe vínculos nuevos ni se le quitan actividades hasta que se reabra.
+ *   - Los registros anteriores a esta versión entran como actividades SIN vínculo ("Sin jornada").
+ *   - El código de jornada se genera una vez y no cambia nunca.
+ *   - Las copias de seguridad: antes de cada escritura se conserva la versión anterior; un archivo dañado
+ *     se aparta (no se sobrescribe) y se recupera la última copia buena.
+ */
+(() => {
+  'use strict';
+
+  const CLAVE = 'tutrans_jornadas_v1';
+  const CLAVE_RESPALDO = 'tutrans_jornadas_v1_respaldo';
+  const VERSION = 1;
+  const HORAS_AVISO = 24;
+  /* Sin I, L, O, 0, 1 para que el código se lea y dicte sin confusiones. */
+  const ALFABETO = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+
+  const ahora = () => new Date().toISOString();
+  const clon = o => (o === undefined ? undefined : JSON.parse(JSON.stringify(o)));
+  const limpio = t => String(t == null ? '' : t).trim();
+  const norm = t => limpio(t).toLowerCase().replace(/\s+/g, ' ');
+
+  function uuid() {
+    if (globalThis.crypto && crypto.randomUUID) return crypto.randomUUID();
+    const b = crypto.getRandomValues(new Uint8Array(16));
+    b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80;
+    const h = [...b].map(x => x.toString(16).padStart(2, '0'));
+    return `${h.slice(0, 4).join('')}-${h.slice(4, 6).join('')}-${h.slice(6, 8).join('')}-${h.slice(8, 10).join('')}-${h.slice(10).join('')}`;
+  }
+  const esUUID = x => typeof x === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(x);
+
+  function codigoNuevo(existentes) {
+    for (let i = 0; i < 1000; i++) {
+      const bytes = crypto.getRandomValues(new Uint8Array(6));
+      const c = 'J-' + Array.from(bytes, b => ALFABETO[b % ALFABETO.length]).join('');
+      if (!existentes.has(c)) return c;
+    }
+    throw new Error('CODIGO_NO_DISPONIBLE');
+  }
+
+  /* ------------------------------------------------------------------ almacenamiento */
+  let avisoLectura = null;
+
+  const vacio = () => ({ version: VERSION, dispositivo_id: uuid(), jornadas: [], actividades: [], vinculos: [] });
+  function parsear(raw) {
+    try {
+      const o = JSON.parse(raw);
+      if (o && Array.isArray(o.jornadas) && Array.isArray(o.actividades) && Array.isArray(o.vinculos)) return o;
+    } catch (e) { /* se trata como dañado */ }
+    return null;
+  }
+  function leer() {
+    let raw = null;
+    try { raw = localStorage.getItem(CLAVE); } catch (e) { avisoLectura = 'No se puede leer el almacenamiento de este navegador.'; return vacio(); }
+    if (raw === null) return vacio();
+    const o = parsear(raw);
+    if (o) return o;
+    /* Archivo dañado: se aparta sin borrarlo y se intenta recuperar la copia de respaldo. */
+    try { localStorage.setItem(CLAVE + '_danado_' + Date.now(), raw); } catch (e) { /* sin espacio: no se pierde el original */ }
+    let rec = null;
+    try { const r = localStorage.getItem(CLAVE_RESPALDO); rec = r ? parsear(r) : null; } catch (e) { /* sin acción */ }
+    avisoLectura = rec ? 'Se detectó un archivo de jornadas dañado y se recuperó la última copia de respaldo.'
+                       : 'Se detectó un archivo de jornadas dañado. Se conservó aparte y se empezó uno nuevo.';
+    return rec || vacio();
+  }
+  function escribir(s) {
+    const nuevo = JSON.stringify(s);
+    let previo = null;
+    try { previo = localStorage.getItem(CLAVE); } catch (e) { /* sin acción */ }
+    try {
+      if (previo !== null && parsear(previo)) localStorage.setItem(CLAVE_RESPALDO, previo);
+      localStorage.setItem(CLAVE, nuevo);
+    } catch (e) {
+      throw new Error('ALMACENAMIENTO_NO_DISPONIBLE');
+    }
+  }
+  /* Lee, aplica el cambio y guarda SOLO si algo cambió realmente (así una lectura de recordatorios no reescribe nada). */
+  function mutar(fn) {
+    const s = leer();
+    const antes = JSON.stringify(s);
+    const r = fn(s);
+    if (JSON.stringify(s) !== antes) escribir(s);
+    return r;
+  }
+
+  /* ------------------------------------------------------------------ jornadas */
+  const ultimoEvento = j => j.eventos[j.eventos.length - 1];
+  const estadoDe = j => (ultimoEvento(j).tipo === 'cerrada' ? 'cerrada' : 'abierta');
+  const vigenteDesde = j => { for (let i = j.eventos.length - 1; i >= 0; i--) if (j.eventos[i].tipo !== 'cerrada') return j.eventos[i].en; return j.creada_en; };
+  function vista(j) {
+    const c = clon(j);
+    c.estado = estadoDe(j);
+    c.vigente_desde = vigenteDesde(j);
+    c.horas_abierta = c.estado === 'abierta' ? (Date.now() - new Date(c.vigente_desde).getTime()) / 3600000 : null;
+    c.aviso_24h = c.horas_abierta !== null && c.horas_abierta >= HORAS_AVISO;   /* solo informativo */
+    return c;
+  }
+
+  function crearJornada({ conductor, unidad_tipo, placa }) {
+    if (!limpio(conductor) || !limpio(placa)) throw new Error('DATOS_INCOMPLETOS');
+    return vista(mutar(s => {
+      const j = {
+        id: uuid(), codigo: codigoNuevo(new Set(s.jornadas.map(x => x.codigo))),
+        conductor: limpio(conductor), unidad_tipo: unidad_tipo === 'CAMION' ? 'CAMION' : 'TRACTO', placa: limpio(placa).toUpperCase(),
+        creada_en: ahora(), dispositivo_id: s.dispositivo_id,
+        eventos: [{ id: uuid(), tipo: 'abierta', en: ahora(), motivo: null }]
+      };
+      s.jornadas.push(j);
+      return j;
+    }));
+  }
+  function cambiarEstadoJornada(id, tipo, motivo) {
+    return vista(mutar(s => {
+      const j = s.jornadas.find(x => x.id === id);
+      if (!j) throw new Error('JORNADA_NO_EXISTE');
+      const actual = estadoDe(j);
+      if (tipo === 'cerrada' && actual === 'cerrada') throw new Error('YA_CERRADA');
+      if (tipo === 'reabierta' && actual === 'abierta') throw new Error('YA_ABIERTA');
+      j.eventos.push({ id: uuid(), tipo, en: ahora(), motivo: motivo || null });
+      return j;
+    }));
+  }
+  const cerrarJornada = (id, motivo) => cambiarEstadoJornada(id, 'cerrada', motivo);
+  const reabrirJornada = (id, motivo) => cambiarEstadoJornada(id, 'reabierta', motivo);
+
+  function listarJornadas({ estado } = {}) {
+    const lista = leer().jornadas.map(vista);
+    return (estado ? lista.filter(j => j.estado === estado) : lista)
+      .sort((a, b) => new Date(b.vigente_desde) - new Date(a.vigente_desde));
+  }
+  const obtenerJornada = id => { const j = leer().jornadas.find(x => x.id === id); return j ? vista(j) : null; };
+
+  /* ------------------------------------------------------------------ actividades */
+  const TIPOS = ['CARGA', 'DESCARGA', 'RETORNO', 'COMBUSTIBLE'];
+  const ESTADOS = ['en_curso', 'pendiente', 'completado', 'descartado'];
+
+  /* Crea o actualiza el resumen de una actividad. NUNCA elimina. No degrada "completado" salvo forzar. */
+  function registrarActividad(d, { forzar = false } = {}) {
+    const modulo = d.modulo === 'combustible' ? 'combustible' : 'almacen';
+    return clon(mutar(s => {
+      let a = (d.id && s.actividades.find(x => x.id === d.id)) ||
+              (d.ref_local && s.actividades.find(x => x.modulo === modulo && x.ref_local === d.ref_local)) || null;
+      const estado = ESTADOS.includes(d.estado) ? d.estado : 'en_curso';
+      if (!a) {
+        a = { id: esUUID(d.id) ? d.id : uuid(), modulo, ref_local: d.ref_local || null, tipo: '', estado, conductor: '', unidad_tipo: '', placa: '',
+              fecha: '', hora: '', detalle: '', faltan: [], creada_en: ahora(), actualizada_en: ahora(), completada_en: null,
+              historial_estados: [{ estado, en: ahora() }] };
+        s.actividades.push(a);
+      }
+      if (d.ref_local && !a.ref_local) a.ref_local = d.ref_local;
+      ['tipo', 'conductor', 'unidad_tipo', 'placa', 'fecha', 'hora', 'detalle'].forEach(k => { if (d[k] !== undefined) a[k] = limpio(d[k]); });
+      if (Array.isArray(d.faltan)) a.faltan = d.faltan.slice(0, 12).map(limpio);
+      if (a.estado !== estado && !(a.estado === 'completado' && estado !== 'completado' && !forzar)) {
+        a.estado = estado;
+        a.historial_estados.push({ estado, en: ahora() });
+        if (estado === 'completado') a.completada_en = ahora();
+      }
+      a.actualizada_en = ahora();
+      return a;
+    }));
+  }
+  const obtenerActividad = id => clon(leer().actividades.find(x => x.id === id) || null);
+  const actividadPorRef = (modulo, ref) => clon(leer().actividades.find(x => x.modulo === modulo && x.ref_local === ref) || null);
+  const marcarDescartada = id => mutar(s => {
+    const a = s.actividades.find(x => x.id === id);
+    if (a && a.estado !== 'descartado') { a.estado = 'descartado'; a.historial_estados.push({ estado: 'descartado', en: ahora() }); a.actualizada_en = ahora(); }
+  });
+
+  /* Sincroniza el índice con lo que existe en cada módulo. Solo CREA o ACTUALIZA resúmenes; nunca vincula
+     (los registros anteriores quedan "Sin jornada") y nunca elimina (lo que ya no existe se marca descartado). */
+  function reconciliar({ almacen, combustible }) {
+    mutar(s => {
+      const upsert = (modulo, ref, idPropuesto, estado, resumen) => {
+        let a = s.actividades.find(x => x.modulo === modulo && x.ref_local === ref) ||
+                (esUUID(idPropuesto) && s.actividades.find(x => x.id === idPropuesto)) || null;
+        if (!a) {
+          const id = esUUID(idPropuesto) && !s.actividades.some(x => x.id === idPropuesto) ? idPropuesto : uuid();
+          a = { id, modulo, ref_local: ref, tipo: '', estado, conductor: '', unidad_tipo: '', placa: '', fecha: '', hora: '', detalle: '',
+                faltan: [], creada_en: ahora(), actualizada_en: ahora(), completada_en: null, historial_estados: [{ estado, en: ahora() }] };
+          s.actividades.push(a);
+        }
+        if (!a.ref_local) a.ref_local = ref;
+        Object.keys(resumen).forEach(k => { a[k] = Array.isArray(resumen[k]) ? resumen[k] : limpio(resumen[k]); });
+        if (a.estado === 'descartado' || (a.estado === 'en_curso')) {   /* el registro existe: ya no está descartado ni "en curso" */
+          a.estado = estado; a.historial_estados.push({ estado, en: ahora() });
+        }
+        return a;
+      };
+      const vistos = { almacen: new Set(), combustible: new Set() };
+      (almacen || []).forEach(r => { vistos.almacen.add(r.ref); upsert('almacen', r.ref, r.registroId, r.estado || 'pendiente', r.resumen); });
+      (combustible || []).forEach(r => { vistos.combustible.add(r.ref); upsert('combustible', r.ref, r.registroId, r.estado || 'pendiente', r.resumen); });
+      /* Pendientes que ya no existen en su módulo: se marcan descartados (historial intacto). */
+      s.actividades.forEach(a => {
+        const lista = vistos[a.modulo];
+        const leido = a.modulo === 'almacen' ? Array.isArray(almacen) : Array.isArray(combustible);
+        if (leido && a.estado === 'pendiente' && a.ref_local && !lista.has(a.ref_local)) {
+          a.estado = 'descartado'; a.historial_estados.push({ estado: 'descartado', en: ahora() }); a.actualizada_en = ahora();
+        }
+      });
+    });
+  }
+
+  /* ------------------------------------------------------------------ vínculos */
+  const vigenteDeVinculo = (s, aid) => s.vinculos.find(v => v.actividad_id === aid && !v.revocado_en) || null;
+
+  function vincular(actividadId, jornadaId, { confirmadoPorConductor = false, origen = 'conductor' } = {}) {
+    if (confirmadoPorConductor !== true) throw new Error('FALTA_CONFIRMACION');
+    return mutar(s => {
+      const a = s.actividades.find(x => x.id === actividadId);
+      const j = s.jornadas.find(x => x.id === jornadaId);
+      if (!a) throw new Error('ACTIVIDAD_NO_EXISTE');
+      if (!j) throw new Error('JORNADA_NO_EXISTE');
+      if (estadoDe(j) !== 'abierta') throw new Error('JORNADA_CERRADA');
+      const actual = vigenteDeVinculo(s, actividadId);
+      if (actual && actual.jornada_id === jornadaId) return { sinCambios: true, vinculo: clon(actual) };
+      if (actual) {
+        const jo = s.jornadas.find(x => x.id === actual.jornada_id);
+        if (jo && estadoDe(jo) !== 'abierta') throw new Error('JORNADA_ORIGEN_CERRADA');
+      }
+      const nuevo = { id: uuid(), actividad_id: actividadId, jornada_id: jornadaId, creado_en: ahora(), origen, confirmado: true,
+                      revocado_en: null, motivo: null, reemplazado_por: null };
+      if (actual) { actual.revocado_en = ahora(); actual.motivo = 'cambio de jornada'; actual.reemplazado_por = nuevo.id; }
+      s.vinculos.push(nuevo);
+      return { sinCambios: false, vinculo: clon(nuevo), anterior: actual ? clon(actual) : null };
+    });
+  }
+  function quitarVinculo(actividadId, { confirmadoPorConductor = false } = {}) {
+    if (confirmadoPorConductor !== true) throw new Error('FALTA_CONFIRMACION');
+    return mutar(s => {
+      const actual = vigenteDeVinculo(s, actividadId);
+      if (!actual) throw new Error('SIN_VINCULO');
+      const j = s.jornadas.find(x => x.id === actual.jornada_id);
+      if (j && estadoDe(j) !== 'abierta') throw new Error('JORNADA_ORIGEN_CERRADA');
+      actual.revocado_en = ahora(); actual.motivo = 'quitado por el conductor';
+      return clon(actual);
+    });
+  }
+
+  function vinculoVigenteDe(actividadId) {
+    const s = leer(); const v = vigenteDeVinculo(s, actividadId);
+    if (!v) return null;
+    const j = s.jornadas.find(x => x.id === v.jornada_id);
+    return { vinculo: clon(v), jornada: j ? vista(j) : null };
+  }
+  const historialVinculos = actividadId => clon(leer().vinculos.filter(v => v.actividad_id === actividadId)
+    .sort((a, b) => a.creado_en.localeCompare(b.creado_en)));
+  function actividadesDeJornada(jornadaId) {
+    const s = leer();
+    const ids = new Set(s.vinculos.filter(v => v.jornada_id === jornadaId && !v.revocado_en).map(v => v.actividad_id));
+    return clon(s.actividades.filter(a => ids.has(a.id) && a.estado !== 'descartado').sort((a, b) => a.creada_en.localeCompare(b.creada_en)));
+  }
+  function actividadesSinJornada() {
+    const s = leer();
+    const con = new Set(s.vinculos.filter(v => !v.revocado_en).map(v => v.actividad_id));
+    return clon(s.actividades.filter(a => !con.has(a.id) && a.estado !== 'descartado').sort((a, b) => b.creada_en.localeCompare(a.creada_en)));
+  }
+
+  /* Advertencias informativas: nunca bloquean y nunca vinculan. */
+  function advertencias(resumen, jornada) {
+    const r = [];
+    if (resumen && norm(resumen.conductor) && norm(resumen.conductor) !== norm(jornada.conductor)) r.push({ tipo: 'conductor', texto: `El conductor (${resumen.conductor}) es distinto al de la jornada (${jornada.conductor}).` });
+    if (resumen && norm(resumen.placa) && norm(resumen.placa) !== norm(jornada.placa)) r.push({ tipo: 'placa', texto: `La unidad (${String(resumen.placa).toUpperCase()}) es distinta a la de la jornada (${jornada.placa}).` });
+    if (jornada.aviso_24h) r.push({ tipo: 'antigua', texto: 'Esta jornada lleva más de 24 horas abierta. Es solo un aviso: si ya terminó, puedes cerrarla.' });
+    return r;
+  }
+  const coincide = (resumen, jornada) => !!resumen && !!norm(resumen.conductor) && !!norm(resumen.placa) &&
+    norm(resumen.conductor) === norm(jornada.conductor) && norm(resumen.placa) === norm(jornada.placa);
+
+  /* Línea opcional del mensaje de WhatsApp: solo con vínculo confirmado y vigente. */
+  function lineaMensaje(registroId) {
+    try {
+      if (!esUUID(registroId)) return '';
+      const s = leer(); const v = vigenteDeVinculo(s, registroId);
+      if (!v) return '';
+      const j = s.jornadas.find(x => x.id === v.jornada_id);
+      return j ? `🔗 *Jornada:* ${j.codigo}\n` : '';
+    } catch (e) { return ''; }
+  }
+
+  /* ------------------------------------------------------------------ resúmenes y migración */
+  function resumenInicio() {
+    const abiertas = listarJornadas({ estado: 'abierta' });
+    const sin = actividadesSinJornada().length;
+    return { abiertas: abiertas.length, principal: abiertas[0] || null, sinJornada: sin };
+  }
+
+  /* Estructura plana, con la forma de las tablas previstas en Supabase. No se envía a ningún lado. */
+  function exportarParaMigracion() {
+    const s = leer();
+    return clon({
+      version: s.version, dispositivo_id: s.dispositivo_id,
+      jornadas: s.jornadas.map(({ eventos, ...j }) => j),
+      jornada_eventos: s.jornadas.flatMap(j => j.eventos.map(e => ({ ...e, jornada_id: j.id }))),
+      actividades: s.actividades,
+      vinculos: s.vinculos
+    });
+  }
+
+  /* Comprobación de invariantes (usada por las pruebas y útil para soporte). Devuelve la lista de problemas. */
+  function verificarIntegridad() {
+    const s = leer(); const p = [];
+    const codigos = new Set();
+    s.jornadas.forEach(j => {
+      if (!esUUID(j.id)) p.push('jornada sin UUID ' + j.id);
+      if (!/^J-[A-HJKMNP-Z2-9]{6}$/.test(j.codigo)) p.push('código ilegible ' + j.codigo);
+      if (codigos.has(j.codigo)) p.push('código repetido ' + j.codigo); codigos.add(j.codigo);
+      if (!j.eventos.length || j.eventos[0].tipo !== 'abierta') p.push('jornada sin evento inicial ' + j.id);
+    });
+    const ids = new Set(s.actividades.map(a => a.id));
+    if (ids.size !== s.actividades.length) p.push('actividades con id repetido');
+    s.actividades.forEach(a => { if (!esUUID(a.id)) p.push('actividad sin UUID ' + a.id); });
+    const vig = {};
+    s.vinculos.forEach(v => {
+      if (!ids.has(v.actividad_id)) p.push('vínculo a actividad inexistente');
+      if (!s.jornadas.some(j => j.id === v.jornada_id)) p.push('vínculo a jornada inexistente');
+      if (!v.revocado_en) vig[v.actividad_id] = (vig[v.actividad_id] || 0) + 1;
+      if (v.confirmado !== true) p.push('vínculo sin confirmación');
+    });
+    Object.entries(vig).forEach(([k, n]) => { if (n > 1) p.push('más de un vínculo vigente: ' + k); });
+    return p;
+  }
+
+  window.tutransJornada = {
+    CLAVE, CLAVE_RESPALDO, HORAS_AVISO, TIPOS,
+    uuid, esUUID,
+    avisoLectura: () => avisoLectura,
+    crearJornada, cerrarJornada, reabrirJornada, listarJornadas, obtenerJornada,
+    registrarActividad, obtenerActividad, actividadPorRef, marcarDescartada, reconciliar,
+    vincular, quitarVinculo, vinculoVigenteDe, historialVinculos, actividadesDeJornada, actividadesSinJornada,
+    advertencias, coincide, lineaMensaje, resumenInicio, exportarParaMigracion, verificarIntegridad
+  };
+})();

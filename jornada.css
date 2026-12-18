@@ -1,0 +1,75 @@
+/* TUTRANS · Fase 4 · Estilos de jornadas (prefijos j- y jb-). Color + texto siempre juntos (no solo color). */
+.jb-bloque,.cb-jornada{margin:0 0 16px}
+.jb-caja{border:1.5px solid #cfd9e3;border-radius:14px;background:#f7fafc;padding:12px 14px}
+.jb-caja--vinculada{border-color:#9fd4c1;background:#f3fbf7}
+.jb-cab{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:6px}
+.jb-titulo{font-size:13px;font-weight:800;letter-spacing:.02em;color:#23364a}
+.jb-estado{font-size:12px;font-weight:700;color:#5b6b7f}
+.jb-caja--vinculada .jb-estado{color:#0a5c49}
+.jb-vinculado{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:14px;margin:2px 0 8px}
+.jb-ayuda{margin:0 0 10px;font-size:13px;line-height:1.5;color:#4a5b70}
+
+.j-botones{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+.j-botones button{min-height:44px}
+.j-botones .primary,.j-botones .secondary{flex:1 1 auto}
+.j-botones--chicos button{min-height:40px;font-size:13px}
+.j-enlace{background:none;border:0;padding:0 8px;min-height:44px;font:inherit;font-size:13.5px;font-weight:700;color:#23364a;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.j-enlace:focus-visible,.j-opcion:focus-visible{outline:3px solid #8ed9ca;outline-offset:2px;border-radius:8px}
+.j-peligro{color:#a02121}
+.j-ancho{width:100%;min-height:48px}
+
+.j-codigo{display:inline-block;padding:2px 9px;border-radius:8px;background:#e6edf5;color:#152339;font-weight:800;font-size:13px;letter-spacing:.04em;font-variant-numeric:tabular-nums}
+.j-codigo--grande{font-size:16px;padding:3px 11px}
+.j-sub{font-size:13px;line-height:1.45;color:#5b6b7f}
+.j-chip{display:inline-block;padding:2px 9px;border-radius:30px;font-size:12px;font-weight:800;white-space:nowrap}
+.j-chip--completado,.j-chip--abierta{background:#d8f1e8;color:#0a5c49}
+.j-chip--pendiente,.j-chip--en_curso{background:#fff3cd;color:#7a4b00}
+.j-chip--cerrada{background:#e6e9ee;color:#3a4857}
+
+.j-opcion{display:grid;gap:3px;width:100%;text-align:left;margin:0 0 8px;padding:11px 13px;border:1.5px solid #cfd9e3;border-radius:12px;background:#fff;font:inherit;color:inherit;cursor:pointer;min-height:56px}
+.j-opcion--sug{border-color:#9fd4c1;background:#f3fbf7}
+.j-opcion-cab{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.j-opcion-sub{font-size:13px;color:#5b6b7f}
+.j-sug{font-size:12px;font-weight:800;color:#0a5c49}
+.j-dif{font-size:12px;font-weight:700;color:#8a4b00}
+
+.j-confirmar{padding:10px 0 0;font-size:14px;line-height:1.5}
+.j-confirmar p{margin:0 0 6px}
+.j-adv{margin:6px 0;padding:8px 10px 8px 26px;border-radius:10px;background:#fff3cd;color:#6b4300;font-size:13px;line-height:1.5}
+.j-adv-uno{margin:6px 0;padding:8px 10px;border-radius:10px;background:#fff3cd;color:#6b4300;font-size:13px}
+.j-error{margin:8px 0 0;padding:8px 10px;border-radius:10px;background:#fdecec;color:#7a1f1f;font-size:13px}
+.j-ok{margin:8px 0 0;padding:8px 10px;border-radius:10px;background:#e3f5ee;color:#0a5c49;font-size:13px}
+.j-aviso{margin:8px 0;padding:8px 10px;border-radius:10px;background:#eef4ff;color:#1d3d7a;font-size:13px;line-height:1.5}
+
+/* Pantalla */
+#jRaiz{display:grid;gap:12px}
+.j-h{margin:0;font-size:22px;color:#152339}
+.j-h3{margin:10px 0 0;font-size:16px;color:#152339}
+.j-intro{margin:0;font-size:14px;line-height:1.55;color:#4a5b70}
+.j-panel{background:#fff;border:1px solid #dfe6ee;border-radius:16px;padding:14px}
+.j-vacio{margin:0;font-size:13.5px;color:#5b6b7f}
+.j-card{background:#fff;border:1px solid #dfe6ee;border-radius:16px;padding:14px}
+.j-card--cerrada{background:#f7f9fb}
+.j-card-cab{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.j-conteo{margin:8px 0 6px;font-size:13px;color:#4a5b70}
+.j-linea{list-style:none;margin:0;padding:0 0 0 12px;border-left:2px solid #cfd9e3;display:grid;gap:10px}
+.j-act{border:1px solid #dfe6ee;border-radius:12px;padding:10px 12px;background:#fff}
+.j-act--pendiente,.j-act--en_curso{border-color:#efd9a6;background:#fffdf6}
+.j-act-linea{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.j-act-hora{font-size:12.5px;color:#5b6b7f}
+.j-act-linea .j-chip{margin-left:auto}
+.j-punto{width:10px;height:10px;border-radius:50%;flex:0 0 auto}
+.j-punto--comb{background:#a85a05}
+.j-punto--alm{background:#087f65}
+.j-faltan{margin-top:3px;font-size:13px;font-weight:700;color:#8a4b00}
+.j-hist{margin:8px 0 0;padding:8px 10px 8px 24px;border-radius:10px;background:#f3f6fa;font-size:12.5px;line-height:1.55;color:#3a4857}
+.j-hueco{display:flex;justify-content:space-between;align-items:center;gap:10px;border:1.5px dashed #b9c6d4;border-radius:12px;padding:10px 12px;background:transparent}
+.j-hueco .secondary{min-height:44px}
+.j-selector{margin-top:10px;padding-top:8px;border-top:1px dashed #cfd9e3}
+.j-cerrada-fila{display:grid;gap:3px;width:100%;text-align:left;padding:11px 14px;border:1px solid #dfe6ee;border-radius:12px;background:#fff;font:inherit;cursor:pointer;min-height:56px}
+.j-sueltos .j-linea{border-left:0;padding-left:0}
+
+/* Etiqueta de jornada en la lista de pendientes de combustible */
+.cb-jornada-etiqueta{display:inline-block;justify-self:start;padding:2px 9px;border-radius:8px;background:#e6edf5;color:#152339;font-size:12px;font-weight:800}
+.cb-jornada-etiqueta.cb-sin{background:#eef2f6;color:#4c5d70;font-weight:700}
+[hidden].j-chip{display:none}

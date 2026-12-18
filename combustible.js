@@ -1,0 +1,694 @@
+/* TUTRANS · Fase 3 · Módulo Control de combustible.
+ *
+ * Es independiente del formulario de almacén: tiene su propio formulario, su propia cámara y su propio
+ * almacenamiento. No lee ni escribe las claves de localStorage del almacén.
+ *
+ * LIMITACIÓN (visible también para el conductor en la pantalla):
+ *   Todo se guarda SOLO en este celular, en IndexedDB del navegador (campos + fotografías).
+ *   Todavía NO existe guardado en Supabase: un registro no se puede recuperar desde otro celular y
+ *   se pierde si se borran los datos del navegador. "Completado" significa que se compartió por el menú
+ *   del celular (WhatsApp); no significa que quedó guardado en un servidor.
+ *   La centralización llega en una fase posterior.
+ *
+ * Dependencia de lectura: los listados de conductores y unidades se copian de los selectores
+ * #nombre y #unidadAsignada, que mantiene directorios-supabase.js. Así no se duplican claves ni consultas.
+ */
+(() => {
+  'use strict';
+
+  const RAIZ = document.getElementById('cbRaiz');
+  if (!RAIZ) return;
+
+  const DB_NOMBRE = 'tutrans_combustible_v1';
+  const STORE = 'registros';
+  const ID_ACTUAL = '__actual__';
+  const ID_ACTUAL_FOTOS = '__actual_fotos__';
+  const RETENCION_COMPLETADOS_MS = 3 * 24 * 60 * 60 * 1000;
+  const LADO_MAXIMO_FOTO = 1920;
+
+  const FOTOS = [
+    { id: 'km', titulo: 'Foto del tablero con el kilometraje', ayuda: 'Que se vea claramente el número del kilometraje.', error: 'Falta la foto del tablero con el kilometraje.', falta: 'foto del tablero' },
+    { id: 'factura', titulo: 'Foto de la factura', ayuda: 'Que se lean el monto y la cantidad de combustible.', error: 'Falta la foto de la factura.', falta: 'foto de la factura' },
+    { id: 'tanques', titulo: 'Foto de los tanques abastecidos', ayuda: 'Que se vean los tanques que se llenaron.', error: 'Falta la foto de los tanques abastecidos.', falta: 'foto de los tanques' }
+  ];
+
+  const $ = id => document.getElementById(id);
+  const pad = n => String(n).padStart(2, '0');
+  const hoy = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+  const fechaLarga = f => { if (!f) return ''; const [y, m, d] = f.split('-'); return `${d}/${m}/${y}`; };
+  const escapar = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const uuid = () => (window.tutransJornada ? window.tutransJornada.uuid()
+    : (crypto.randomUUID ? crypto.randomUUID() : 'cb-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8)));
+  const idNuevo = uuid;   /* los pendientes nuevos usan UUID; los anteriores conservan su id 'cb-…' */
+  const emitir = (accion, extra) => { try { document.dispatchEvent(new CustomEvent('tutrans:actividad', { detail: { modulo: 'combustible', accion, ...(extra || {}) } })); } catch (e) { /* sin acción */ } };
+
+  /* ---------------------------------------------------------------- estado */
+  let db = null;
+  const estado = {
+    fotos: { km: null, factura: null, tanques: null },
+    versiones: { km: 0, factura: 0, tanques: 0 },
+    urls: {},
+    editandoId: null,
+    sucio: false,
+    ultimoCompletadoId: null
+  };
+  let flujo = null, destinoCamara = null, tokenCamara = 0, temporizadorAuto = null, temporizadorToast = null;
+  let urlsFallback = [];
+
+  /* ---------------------------------------------------------------- IndexedDB */
+  function abrirDB() {
+    return new Promise(resolve => {
+      if (!window.indexedDB) return resolve(null);
+      try {
+        const r = indexedDB.open(DB_NOMBRE, 1);
+        r.onupgradeneeded = () => r.result.createObjectStore(STORE, { keyPath: 'id' });
+        r.onsuccess = () => resolve(r.result);
+        r.onerror = () => resolve(null);
+        r.onblocked = () => resolve(null);
+      } catch (e) { resolve(null); }
+    });
+  }
+  function transaccion(modo, fn) {
+    return new Promise((resolve, reject) => {
+      const t = db.transaction(STORE, modo);
+      let resultado;
+      const almacen = t.objectStore(STORE);
+      const r = fn(almacen);
+      if (r) r.onsuccess = () => { resultado = r.result; };
+      t.oncomplete = () => resolve(resultado);
+      t.onerror = () => reject(t.error);
+      t.onabort = () => reject(t.error || new Error('Transacción cancelada'));
+    });
+  }
+  const dbPut = rec => transaccion('readwrite', s => s.put(rec));
+  const dbGet = id => transaccion('readonly', s => s.get(id));
+  const dbDel = id => transaccion('readwrite', s => s.delete(id));
+  const dbTodos = () => transaccion('readonly', s => s.getAll());
+
+  /* ---------------------------------------------------------------- plantilla */
+  function bloqueFoto(f) {
+    return `<div class="cb-foto" data-foto="${f.id}">
+      <div class="cb-foto-cab"><span class="cb-foto-titulo">${f.titulo} *</span><span class="cb-foto-estado" data-estado>Falta</span></div>
+      <p class="small">${f.ayuda}</p>
+      <div class="cb-camara-slot"></div>
+      <img class="photo-preview cb-vista" hidden alt="Vista previa: ${f.titulo.toLowerCase()}">
+      <button type="button" class="secondary cb-btn-foto" data-tomar="${f.id}">📷 Tomar fotografía</button>
+    </div>`;
+  }
+
+  function montar() {
+    RAIZ.innerHTML = `
+      <div class="cb-aviso" role="note"><strong>Se guarda solo en este celular.</strong> Por ahora no se envía al servidor de TUTRANS ni se puede abrir desde otro celular. Para entregarlo, compártelo por WhatsApp.</div>
+      <div class="cb-alerta" id="cbAvisoDb" role="alert" hidden></div>
+
+      <section class="panel cb-panel" id="cbPendientesPanel" hidden aria-labelledby="cbPendTitulo">
+        <h2 id="cbPendTitulo">Registros pendientes</h2>
+        <p class="hint">Continúa donde lo dejaste. Estos pendientes están solo en este celular.</p>
+        <ul class="cb-lista" id="cbPendientes"></ul>
+      </section>
+
+      <section class="panel cb-panel" id="cbFormPanel" aria-labelledby="combTitulo">
+        <div class="cb-cabecera"><h2 id="combTitulo">Registro de combustible</h2><button type="button" class="cb-enlace" id="cbNuevo">Nuevo registro</button></div>
+        <p class="cb-estado-edicion" id="cbEditando" hidden></p>
+        <p class="cb-recuperado" id="cbRecuperado" role="status" hidden></p>
+        <form id="cbForm" novalidate autocomplete="off">
+          <input type="hidden" id="cbRegistroId">
+          <div class="cb-jornada" id="cbJornada"></div>
+          <div class="section">Datos del abastecimiento</div>
+          <div class="field"><label for="cbNombre">Conductor *</label><select id="cbNombre" required><option value="">Seleccionar conductor</option></select></div>
+          <div class="field"><label for="cbUnidad">Unidad y placa *</label><select id="cbUnidad" required><option value="">Seleccionar unidad</option></select></div>
+          <div class="field"><label for="cbFecha">Fecha *</label><input type="date" id="cbFecha" required></div>
+          <div class="field"><label for="cbHora">Hora de abastecimiento *</label><div class="time-row"><input type="time" id="cbHora" required><button class="now" type="button" id="cbAhora">◷ Hora actual</button></div></div>
+          <div class="field"><label for="cbKm">Kilometraje actual (km) *</label><input id="cbKm" type="number" min="0" max="99999999" step="1" inputmode="numeric" required placeholder="Ej. 125480"></div>
+          <div class="field"><label for="cbCantidad">Cantidad de combustible abastecido *</label><div class="time-row"><input id="cbCantidad" type="number" min="0.01" max="5000" step="0.01" inputmode="decimal" required placeholder="Ej. 45.5"><select id="cbMedida" class="cb-medida" aria-label="Unidad de medida"><option value="galones">Galones</option><option value="litros">Litros</option></select></div></div>
+          <div class="field"><label for="cbObs">Observaciones</label><textarea id="cbObs" rows="3" maxlength="300" placeholder="Opcional"></textarea></div>
+
+          <div class="section">Fotografías obligatorias (3)</div>
+          <p class="small">Se toman con la cámara de esta página, sin salir del formulario. No se pueden subir desde la galería.</p>
+          ${FOTOS.map(bloqueFoto).join('')}
+          <div class="km-box cb-camara" id="cbCamaraPanel" hidden>
+            <label>Cámara integrada</label>
+            <p class="small" id="cbCamaraEstado" aria-live="polite"></p>
+            <video id="cbCamaraVideo" autoplay muted playsinline></video>
+            <div class="actions"><button type="button" class="primary" id="cbCapturar">📸 Capturar foto</button><button type="button" class="secondary" id="cbCerrarCamara">Cancelar</button></div>
+          </div>
+
+          <div class="cb-errores" id="cbErrores" role="alert" hidden></div>
+          <div class="actions">
+            <button class="primary" type="submit" id="cbFinalizar">Compartir por WhatsApp y finalizar</button>
+            <button class="secondary" type="button" id="cbGuardar">Guardar como pendiente</button>
+          </div>
+          <div class="cb-toast" id="cbToast" role="status" aria-live="polite"></div>
+        </form>
+      </section>
+
+      <section class="panel cb-panel" id="cbFallback" hidden aria-labelledby="cbFallbackTitulo">
+        <h2 id="cbFallbackTitulo">Falta un paso para completar</h2>
+        <p class="hint">Este navegador no permite compartir el texto y las 3 fotos juntos. El registro todavía <strong>no está completado</strong>.</p>
+        <ol class="cb-pasos">
+          <li>Abre WhatsApp con el texto. <button type="button" class="secondary" id="cbFbWhatsapp">Abrir WhatsApp</button></li>
+          <li>Guarda y envía las 3 fotos al mismo grupo. <div class="cb-descargas" id="cbFbDescargas"></div></li>
+          <li>Cuando todo esté enviado, márcalo. <button type="button" class="primary" id="cbFbListo">Ya envié el texto y las 3 fotos</button></li>
+        </ol>
+        <button type="button" class="cb-enlace" id="cbFbVolver">Volver al formulario</button>
+      </section>
+
+      <section class="panel cb-panel cb-completado" id="cbCompletado" hidden role="status" aria-labelledby="cbCompTitulo">
+        <div class="cb-check" aria-hidden="true">✓</div>
+        <h2 id="cbCompTitulo">Registro de combustible completado</h2>
+        <p class="hint">Se compartió por el menú del celular. Verifica que el grupo de WhatsApp haya recibido el texto y las 3 fotos.</p>
+        <dl class="cb-resumen" id="cbResumen"></dl>
+        <p class="small">Todavía no hay guardado en el servidor de TUTRANS. Si necesitas corregirlo en los próximos 3 días, puedes reabrir este registro desde aquí.</p>
+        <div class="actions">
+          <button type="button" class="primary" id="cbOtro">Registrar otro abastecimiento</button>
+          <a class="secondary cb-boton-enlace" href="#almacen">Ir a Control de almacén</a>
+          <a class="secondary cb-boton-enlace" href="#inicio">Volver al inicio</a>
+          <button type="button" class="cb-enlace" id="cbReabrir">Reabrir este registro</button>
+        </div>
+      </section>`;
+  }
+
+  /* ---------------------------------------------------------------- listas (copiadas de almacén) */
+  function copiarOpciones(origenId, destino, textoVacio, textoSinDatos) {
+    const origen = $(origenId);
+    if (!origen || !destino) return;
+    const opciones = [...origen.options].filter(o => o.value).map(o => [o.value, o.textContent]);
+    const firma = JSON.stringify(opciones);
+    if (destino.dataset.firma === firma) return;
+    destino.dataset.firma = firma;
+    const actual = destino.value;
+    const textoActual = destino.selectedOptions[0] ? destino.selectedOptions[0].textContent : actual;
+    destino.innerHTML = '';
+    destino.add(new Option(opciones.length ? textoVacio : textoSinDatos, ''));
+    opciones.forEach(([v, t]) => destino.add(new Option(t, v)));
+    if (actual) fijarSelect(destino, actual, textoActual);
+  }
+  function fijarSelect(sel, valor, texto) {
+    if (!valor) { sel.value = ''; return; }
+    if (![...sel.options].some(o => o.value === valor)) sel.add(new Option(texto || valor, valor));
+    sel.value = valor;
+  }
+  function sincronizarListas() {
+    copiarOpciones('nombre', $('cbNombre'), 'Seleccionar conductor', 'Sin conductores: conéctate para actualizar');
+    copiarOpciones('unidadAsignada', $('cbUnidad'), 'Seleccionar unidad', 'Sin unidades: conéctate para actualizar');
+  }
+  function observarListas() {
+    ['nombre', 'unidadAsignada'].forEach(id => {
+      const el = $(id);
+      if (el) new MutationObserver(sincronizarListas).observe(el, { childList: true });
+    });
+  }
+
+  /* ---------------------------------------------------------------- datos del formulario */
+  function leerDatos() {
+    const u = $('cbUnidad');
+    return {
+      nombre: $('cbNombre').value.trim(),
+      unidad: u.value,
+      unidadTexto: u.selectedOptions[0] && u.value ? u.selectedOptions[0].textContent : '',
+      fecha: $('cbFecha').value,
+      hora: $('cbHora').value,
+      km: $('cbKm').value.trim(),
+      cantidad: $('cbCantidad').value.trim(),
+      medida: $('cbMedida').value,
+      obs: $('cbObs').value.trim(),
+      registroId: $('cbRegistroId').value
+    };
+  }
+  function escribirDatos(d) {
+    fijarSelect($('cbNombre'), d.nombre || '', d.nombre);
+    fijarSelect($('cbUnidad'), d.unidad || '', d.unidadTexto);
+    $('cbFecha').value = d.fecha || hoy();
+    $('cbHora').value = d.hora || '';
+    $('cbKm').value = d.km || '';
+    $('cbCantidad').value = d.cantidad || '';
+    $('cbMedida').value = d.medida || 'galones';
+    $('cbObs').value = d.obs || '';
+    $('cbRegistroId').value = d.registroId || '';
+  }
+  function hayContenido() {
+    const d = leerDatos();
+    return !!(d.nombre || d.unidad || d.hora || d.km || d.cantidad || d.obs || FOTOS.some(f => estado.fotos[f.id]));
+  }
+
+  function faltantes(d, fotos) {
+    const r = [];
+    if (!d.nombre) r.push({ campo: 'cbNombre', error: 'Selecciona el conductor.', falta: 'conductor' });
+    if (!d.unidad) r.push({ campo: 'cbUnidad', error: 'Selecciona la unidad y placa.', falta: 'unidad y placa' });
+    if (!d.fecha) r.push({ campo: 'cbFecha', error: 'Indica la fecha.', falta: 'fecha' });
+    if (!d.hora) r.push({ campo: 'cbHora', error: 'Indica la hora de abastecimiento.', falta: 'hora' });
+    if (!/^\d{1,8}$/.test(d.km)) r.push({ campo: 'cbKm', error: 'Escribe el kilometraje actual (solo números enteros).', falta: 'kilometraje' });
+    const cant = Number(d.cantidad);
+    if (!d.cantidad || !(cant > 0) || cant > 5000) r.push({ campo: 'cbCantidad', error: 'Escribe la cantidad abastecida (mayor que 0).', falta: 'cantidad de combustible' });
+    FOTOS.forEach(f => { if (!fotos[f.id]) r.push({ foto: f.id, error: f.error, falta: f.falta }); });
+    return r;
+  }
+
+  function mensaje(d) {
+    const [tipo] = (d.unidad || '').split('|');
+    const placa = (d.unidad || '').split('|')[1] || '';
+    const lineaJ = window.tutransJornada ? window.tutransJornada.lineaMensaje(d.registroId) : '';
+    return `⛽ *CONTROL DE COMBUSTIBLE*\n\n${lineaJ}👤 *Conductor:* ${d.nombre}\n🚛 *Unidad:* ${tipo === 'CAMION' ? 'Camión' : 'Tracto'}\n🔖 *Placa:* ${placa}\n📅 *Fecha:* ${fechaLarga(d.fecha)}\n🕒 *Hora de abastecimiento:* ${d.hora}\n🛣️ *Kilometraje:* ${d.km} km\n⛽ *Combustible abastecido:* ${Number(d.cantidad)} ${d.medida}\n${d.obs ? `📝 *Observaciones:* ${d.obs}\n` : ''}\n📷 *Evidencias:* ${FOTOS.map(f => f.titulo.replace(/ con el kilometraje$/, '')).join(' · ')}`;
+  }
+
+  function resumenDe(d, fotos) {
+    const [tipoU, placa] = (d.unidad || '').split('|');
+    return { tipo: 'COMBUSTIBLE', conductor: d.nombre || '', unidad_tipo: tipoU === 'CAMION' ? 'CAMION' : (tipoU ? 'TRACTO' : ''), placa: placa || '',
+             fecha: d.fecha || '', hora: d.hora || '',
+             detalle: [d.cantidad ? Number(d.cantidad) + ' ' + d.medida : '', d.km ? d.km + ' km' : ''].filter(Boolean).join(' · '),
+             faltan: faltantes(d, fotos || {}).map(x => x.falta) };
+  }
+  function asegurarRegistroId(refId) {
+    const T = window.tutransJornada, campo = $('cbRegistroId');
+    if (T && T.esUUID(campo.value)) return;
+    let id = null;
+    if (refId && T) { const a = T.actividadPorRef('combustible', refId); if (a) id = a.id; if (!id && T.esUUID(refId)) id = refId; }
+    campo.value = id || uuid();
+  }
+  function etiquetaJornada(r) {
+    const T = window.tutransJornada;
+    if (!T) return '';
+    try {
+      let id = r.data && r.data.registroId;
+      if (!id || !T.esUUID(id)) { const a = T.actividadPorRef('combustible', r.id); id = a && a.id; }
+      const v = id ? T.vinculoVigenteDe(id) : null;
+      return v && v.jornada ? `<span class="cb-jornada-etiqueta">Jornada ${escapar(v.jornada.codigo)}</span>` : '<span class="cb-jornada-etiqueta cb-sin">Sin jornada</span>';
+    } catch (e) { return ''; }
+  }
+
+  /* ---------------------------------------------------------------- mensajes en pantalla */
+  function toast(texto) {
+    const t = $('cbToast');
+    t.textContent = texto;
+    clearTimeout(temporizadorToast);
+    temporizadorToast = setTimeout(() => { t.textContent = ''; }, 7000);
+  }
+  function mostrarErrores(lista) {
+    const caja = $('cbErrores');
+    RAIZ.querySelectorAll('[aria-invalid]').forEach(e => e.removeAttribute('aria-invalid'));
+    RAIZ.querySelectorAll('.cb-foto--falta').forEach(e => e.classList.remove('cb-foto--falta'));
+    if (!lista.length) { caja.hidden = true; caja.innerHTML = ''; return; }
+    caja.innerHTML = '<strong>Para finalizar, completa:</strong><ul>' + lista.map(i => `<li>${escapar(i.error)}</li>`).join('') + '</ul>';
+    caja.hidden = false;
+    lista.forEach(i => {
+      if (i.campo) $(i.campo).setAttribute('aria-invalid', 'true');
+      if (i.foto) RAIZ.querySelector(`[data-foto="${i.foto}"]`).classList.add('cb-foto--falta');
+    });
+  }
+  function mostrarSeccion(cual) {
+    $('cbFormPanel').hidden = cual !== 'form';
+    $('cbPendientesPanel').hidden = cual !== 'form' || !$('cbPendientes').children.length;
+    $('cbFallback').hidden = cual !== 'fallback';
+    $('cbCompletado').hidden = cual !== 'completado';
+    if (cual !== 'fallback') liberarFallback();
+    window.scrollTo(0, 0);
+  }
+
+  /* ---------------------------------------------------------------- fotografías */
+  function mostrarFoto(id) {
+    const bloque = RAIZ.querySelector(`[data-foto="${id}"]`);
+    const img = bloque.querySelector('.cb-vista');
+    if (estado.urls[id]) { URL.revokeObjectURL(estado.urls[id]); delete estado.urls[id]; }
+    const blob = estado.fotos[id];
+    if (blob) {
+      estado.urls[id] = URL.createObjectURL(blob);
+      img.src = estado.urls[id]; img.hidden = false;
+    } else { img.removeAttribute('src'); img.hidden = true; }
+    bloque.classList.toggle('cb-foto--lista', !!blob);
+    bloque.classList.remove('cb-foto--falta');
+    bloque.querySelector('[data-estado]').textContent = blob ? 'Lista ✓' : 'Falta';
+    bloque.querySelector('[data-tomar]').textContent = blob ? '🔁 Repetir fotografía' : '📷 Tomar fotografía';
+  }
+  const mostrarTodasLasFotos = () => FOTOS.forEach(f => mostrarFoto(f.id));
+
+  async function cerrarCamara() {
+    tokenCamara++;
+    if (flujo) { flujo.getTracks().forEach(t => t.stop()); flujo = null; }
+    const v = $('cbCamaraVideo');
+    if (v) { v.pause(); v.srcObject = null; }
+    const p = $('cbCamaraPanel');
+    if (p) p.hidden = true;
+    destinoCamara = null;
+  }
+  async function abrirCamara(id) {
+    await cerrarCamara();
+    const mi = tokenCamara;
+    destinoCamara = id;
+    const panel = $('cbCamaraPanel'), estadoTxt = $('cbCamaraEstado');
+    RAIZ.querySelector(`[data-foto="${id}"] .cb-camara-slot`).appendChild(panel);
+    panel.hidden = false;
+    panel.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    estadoTxt.textContent = 'Solicitando permiso para la cámara...';
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw Error('Navegador incompatible');
+      const s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+      if (mi !== tokenCamara) { s.getTracks().forEach(t => t.stop()); return; }
+      flujo = s;
+      const v = $('cbCamaraVideo');
+      v.srcObject = s;
+      await v.play();
+      estadoTxt.textContent = 'Enfoca y pulsa Capturar foto.';
+    } catch (e) {
+      if (mi === tokenCamara) estadoTxt.textContent = 'No se pudo abrir la cámara. Revisa el permiso de cámara del navegador y vuelve a intentarlo.';
+    }
+  }
+  async function capturarFoto() {
+    const v = $('cbCamaraVideo');
+    const id = destinoCamara;
+    if (!id || !flujo || !v.videoWidth) { $('cbCamaraEstado').textContent = 'La cámara aún no está lista. Espera un segundo e inténtalo otra vez.'; return; }
+    const escala = Math.min(1, LADO_MAXIMO_FOTO / Math.max(v.videoWidth, v.videoHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(v.videoWidth * escala); c.height = Math.round(v.videoHeight * escala);
+    c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
+    if (!blob) { $('cbCamaraEstado').textContent = 'No se pudo capturar la imagen. Inténtalo de nuevo.'; return; }
+    estado.fotos[id] = blob;           /* la foto anterior se reemplaza solo cuando la nueva ya existe */
+    estado.versiones[id]++;
+    estado.sucio = true;
+    await cerrarCamara();
+    mostrarFoto(id);
+    mostrarErrores([]);
+    autoguardar(true);
+    const f = FOTOS.find(x => x.id === id);
+    toast(`${f.titulo}: guardada. Si no se ve bien, pulsa Repetir fotografía.`);
+  }
+
+  /* ---------------------------------------------------------------- autoguardado local (en curso) */
+  function autoguardar(conFotos) {
+    estado.sucio = true;
+    clearTimeout(temporizadorAuto);
+    temporizadorAuto = setTimeout(() => guardarActual(conFotos), conFotos ? 0 : 350);
+  }
+  async function guardarActual(conFotos) {
+    if (!db) return;
+    try {
+      await dbPut({ id: ID_ACTUAL, data: leerDatos(), editandoId: estado.editandoId, sucio: estado.sucio, actualizado: Date.now() });
+      if (conFotos) await dbPut({ id: ID_ACTUAL_FOTOS, fotos: { ...estado.fotos } });
+    } catch (e) { avisoDb('No se pudo guardar el respaldo automático (¿sin espacio en el celular?). Guarda el registro como pendiente o complétalo cuanto antes.'); }
+  }
+  async function borrarActual() {
+    clearTimeout(temporizadorAuto);
+    if (!db) return;
+    try { await dbDel(ID_ACTUAL); await dbDel(ID_ACTUAL_FOTOS); } catch (e) { /* sin acción */ }
+  }
+  function avisoDb(texto) {
+    const a = $('cbAvisoDb');
+    a.textContent = texto; a.hidden = false;
+  }
+
+  /* ---------------------------------------------------------------- formulario: reinicio y carga */
+  function limpiarFormulario() {
+    estado.fotos = { km: null, factura: null, tanques: null };
+    estado.editandoId = null; estado.sucio = false;
+    escribirDatos({});
+    $('cbRegistroId').value = uuid();
+    mostrarTodasLasFotos();
+    mostrarErrores([]);
+    $('cbRecuperado').hidden = true;
+    actualizarEncabezadoEdicion();
+  }
+  function actualizarEncabezadoEdicion() {
+    const e = $('cbEditando');
+    e.hidden = !estado.editandoId;
+    e.textContent = estado.editandoId ? 'Estás editando un registro pendiente. Pulsa Guardar como pendiente para actualizarlo.' : '';
+    $('combTitulo').textContent = estado.editandoId ? 'Editar pendiente' : 'Registro de combustible';
+  }
+  function cargarRegistro(rec, { editando }) {
+    estado.fotos = { km: rec.fotos.km || null, factura: rec.fotos.factura || null, tanques: rec.fotos.tanques || null };
+    estado.editandoId = editando ? rec.id : null;
+    estado.sucio = false;
+    escribirDatos(rec.data);
+    asegurarRegistroId(rec.id);
+    mostrarTodasLasFotos();
+    mostrarErrores([]);
+    $('cbRecuperado').hidden = true;
+    actualizarEncabezadoEdicion();
+    guardarActual(true);
+    emitir('abierto', { refId: rec.id || null, registroId: $('cbRegistroId').value });
+  }
+
+  async function restaurarActual() {
+    if (!db) return;
+    try {
+      const a = await dbGet(ID_ACTUAL);
+      if (!a) return;
+      const f = (await dbGet(ID_ACTUAL_FOTOS)) || { fotos: {} };
+      const rec = { id: a.editandoId, data: a.data, fotos: f.fotos };
+      const hay = a.data && (a.data.nombre || a.data.unidad || a.data.hora || a.data.km || a.data.cantidad || a.data.obs || FOTOS.some(x => f.fotos[x.id]));
+      if (!hay) { if (a.data && a.data.registroId) $('cbRegistroId').value = a.data.registroId; return; }
+      cargarRegistro(rec, { editando: false });
+      estado.editandoId = a.editandoId || null;
+      estado.sucio = !!a.sucio;
+      actualizarEncabezadoEdicion();
+      const n = FOTOS.filter(x => estado.fotos[x.id]).length;
+      $('cbRecuperado').textContent = `Recuperamos el registro que tenías en curso${n ? ', con ' + n + (n === 1 ? ' fotografía' : ' fotografías') : ''}.`;
+      $('cbRecuperado').hidden = false;
+    } catch (e) { /* sin respaldo previo */ }
+  }
+
+  /* ---------------------------------------------------------------- pendientes */
+  async function listaPendientes() {
+    if (!db) return [];
+    try { return (await dbTodos()).filter(r => r.estado === 'pendiente').sort((a, b) => b.actualizado - a.actualizado); }
+    catch (e) { return []; }
+  }
+  async function refrescarPendientes() {
+    const lista = await listaPendientes();
+    const ul = $('cbPendientes');
+    ul.innerHTML = lista.map(r => {
+      const falt = faltantes(r.data, r.fotos).map(x => x.falta);
+      const placa = (r.data.unidad || '').split('|')[1] || 'sin placa';
+      const hora = new Date(r.actualizado).toLocaleString('es-PE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+      return `<li class="cb-item${r.id === estado.editandoId ? ' cb-item--activo' : ''}">
+        <div class="cb-item-texto"><strong>${escapar(r.data.nombre || 'Sin conductor')} · ${escapar(placa)}</strong>
+        <span>${escapar(fechaLarga(r.data.fecha))} · guardado ${escapar(hora)}</span>
+        <span class="${falt.length ? 'cb-faltan' : 'cb-completo'}">${falt.length ? 'Faltan: ' + escapar(falt.join(', ')) : 'Datos y fotos completos: solo falta finalizar'}</span>
+        ${etiquetaJornada(r)}</div>
+        <div class="cb-item-acciones"><button type="button" class="secondary" data-continuar="${escapar(r.id)}">Continuar</button><button type="button" class="cb-enlace cb-peligro" data-borrar="${escapar(r.id)}">Eliminar</button></div></li>`;
+    }).join('');
+    $('cbPendientesPanel').hidden = !lista.length || !$('cbFormPanel') || $('cbFormPanel').hidden;
+  }
+  async function contarPendientes() { return (await listaPendientes()).length; }
+
+  async function guardarPendiente() {
+    const d = leerDatos();
+    if (!d.nombre) { toast('Selecciona el conductor antes de guardar.'); $('cbNombre').focus(); return; }
+    if (!db) { toast('Este navegador no permite guardar pendientes con fotografías. Completa y comparte el registro ahora.'); return; }
+    const id = estado.editandoId || d.registroId || idNuevo();
+    const rec = { id, estado: 'pendiente', data: d, fotos: { ...estado.fotos }, actualizado: Date.now() };
+    try {
+      await dbPut(rec);
+    } catch (e) { toast('No se pudo guardar. Revisa el espacio disponible del celular.'); return; }
+    estado.editandoId = id; estado.sucio = false;
+    actualizarEncabezadoEdicion();
+    await guardarActual(true);
+    await refrescarPendientes();
+    const n = FOTOS.filter(f => estado.fotos[f.id]).length;
+    emitir('guardado', { refId: id, registroId: d.registroId, resumen: resumenDe(d, estado.fotos) });
+    toast(`Pendiente guardado solo en este celular, con ${n} de 3 fotografías.`);
+  }
+  async function continuarPendiente(id) {
+    if (estado.sucio && hayContenido() && estado.editandoId !== id &&
+        !confirm('Tienes un registro en curso que no guardaste. ¿Reemplazarlo por el pendiente seleccionado?')) return;
+    try {
+      const rec = await dbGet(id);
+      if (!rec) { toast('No se encontró ese pendiente.'); await refrescarPendientes(); return; }
+      cargarRegistro(rec, { editando: true });
+      await refrescarPendientes();
+      window.scrollTo(0, 0);
+      toast('Pendiente recuperado con sus fotografías. Completa lo que falta.');
+    } catch (e) { toast('No se pudo abrir el pendiente.'); }
+  }
+  async function eliminarPendiente(id) {
+    if (!confirm('¿Eliminar este registro pendiente y sus fotografías de este celular? No se puede deshacer.')) return;
+    try { await dbDel(id); } catch (e) { toast('No se pudo eliminar.'); return; }
+    if (estado.editandoId === id) { estado.editandoId = null; estado.sucio = true; actualizarEncabezadoEdicion(); guardarActual(true); }
+    emitir('eliminado', { refId: id });
+    await refrescarPendientes();
+    toast('Pendiente eliminado.');
+  }
+
+  async function nuevoRegistro() {
+    if (estado.sucio && hayContenido() &&
+        !confirm('¿Iniciar un nuevo registro? Se borrarán los datos de este formulario, pero se conservarán los registros pendientes ya guardados.')) return;
+    await cerrarCamara();
+    emitir('nuevo', { registroId: $('cbRegistroId').value });
+    limpiarFormulario();
+    await borrarActual();
+    await refrescarPendientes();
+    mostrarSeccion('form');
+  }
+
+  /* ---------------------------------------------------------------- finalizar */
+  async function purgarCompletados() {
+    if (!db) return;
+    try {
+      const limite = Date.now() - RETENCION_COMPLETADOS_MS;
+      for (const r of await dbTodos()) if (r.estado === 'completado' && (r.completadoEn || 0) < limite) await dbDel(r.id);
+    } catch (e) { /* sin acción */ }
+  }
+
+  async function completar() {
+    const d = leerDatos();
+    const id = estado.editandoId || d.registroId || idNuevo();
+    if (db) {
+      try { await dbPut({ id, estado: 'completado', data: d, fotos: { ...estado.fotos }, actualizado: Date.now(), completadoEn: Date.now() }); }
+      catch (e) { /* si no se pudo conservar la copia, igual se muestra la confirmación del envío */ }
+    }
+    estado.ultimoCompletadoId = db ? id : null;
+    emitir('finalizado', { refId: db ? id : null, registroId: d.registroId, resumen: resumenDe(d, estado.fotos) });
+    const [tipo, placa] = (d.unidad || '').split('|');
+    $('cbResumen').innerHTML = [
+      ['Conductor', d.nombre], ['Unidad', (tipo === 'CAMION' ? 'Camión' : 'Tracto') + ' · ' + (placa || '')], ['Fecha y hora', fechaLarga(d.fecha) + ' · ' + d.hora],
+      ['Kilometraje', d.km + ' km'], ['Combustible', Number(d.cantidad) + ' ' + d.medida], ['Fotografías', '3 de 3']
+    ].map(([k, v]) => `<div><dt>${k}</dt><dd>${escapar(v)}</dd></div>`).join('');
+    $('cbReabrir').hidden = !estado.ultimoCompletadoId;
+    limpiarFormulario();
+    await borrarActual();
+    await refrescarPendientes();
+    mostrarSeccion('completado');
+  }
+
+  function liberarFallback() { urlsFallback.forEach(u => URL.revokeObjectURL(u)); urlsFallback = []; $('cbFbDescargas').innerHTML = ''; }
+
+  async function finalizar(ev) {
+    ev.preventDefault();
+    const d = leerDatos();
+    const faltan = faltantes(d, estado.fotos);
+    mostrarErrores(faltan);
+    if (faltan.length) {
+      const p = faltan[0];
+      const el = p.campo ? $(p.campo) : RAIZ.querySelector(`[data-foto="${p.foto}"]`);
+      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      if (p.campo) el.focus({ preventScroll: true });
+      return;
+    }
+    const boton = $('cbFinalizar');
+    boton.disabled = true;
+    try {
+      const stamp = Date.now();
+      const archivos = FOTOS.map(f => new File([estado.fotos[f.id]], `tutrans-combustible-${f.id}-${stamp}.jpg`, { type: 'image/jpeg' }));
+      if (navigator.share && navigator.canShare && navigator.canShare({ files: archivos })) {
+        try {
+          await navigator.share({ files: archivos, text: mensaje(d), title: 'Control de Combustible' });
+          await completar();
+          return;
+        } catch (err) {
+          if (err && err.name === 'AbortError') { toast('Se canceló el envío. Tu registro sigue aquí, sin completar.'); return; }
+        }
+      }
+      /* Sin compartir archivos: no se puede dar por completado. */
+      liberarFallback();
+      $('cbFbDescargas').innerHTML = archivos.map((a, i) => {
+        const u = URL.createObjectURL(a); urlsFallback.push(u);
+        return `<a class="cb-descarga" href="${u}" download="${a.name}">Guardar ${FOTOS[i].falta}</a>`;
+      }).join('');
+      mostrarSeccion('fallback');
+    } finally { boton.disabled = false; }
+  }
+
+  async function reabrirUltimo() {
+    if (!estado.ultimoCompletadoId) return;
+    try {
+      const rec = await dbGet(estado.ultimoCompletadoId);
+      if (!rec) { toast('Ya no está disponible.'); return; }
+      mostrarSeccion('form');
+      cargarRegistro(rec, { editando: true });
+      await refrescarPendientes();
+    } catch (e) { toast('No se pudo reabrir.'); }
+  }
+
+  /* ---------------------------------------------------------------- eventos */
+  function enlazar() {
+    const form = $('cbForm');
+    form.addEventListener('input', () => { mostrarErrores([]); autoguardar(false); });
+    form.addEventListener('change', () => autoguardar(false));
+    form.addEventListener('submit', finalizar);
+    $('cbAhora').addEventListener('click', () => { const d = new Date(); $('cbHora').value = `${pad(d.getHours())}:${pad(d.getMinutes())}`; autoguardar(false); });
+    $('cbGuardar').addEventListener('click', guardarPendiente);
+    $('cbNuevo').addEventListener('click', nuevoRegistro);
+    $('cbCapturar').addEventListener('click', capturarFoto);
+    $('cbCerrarCamara').addEventListener('click', cerrarCamara);
+    RAIZ.querySelectorAll('[data-tomar]').forEach(b => b.addEventListener('click', () => abrirCamara(b.dataset.tomar)));
+    $('cbPendientes').addEventListener('click', e => {
+      const c = e.target.closest('[data-continuar]'), b = e.target.closest('[data-borrar]');
+      if (c) continuarPendiente(c.dataset.continuar);
+      if (b) eliminarPendiente(b.dataset.borrar);
+    });
+    $('cbOtro').addEventListener('click', () => { mostrarSeccion('form'); });
+    $('cbReabrir').addEventListener('click', reabrirUltimo);
+    $('cbFbWhatsapp').addEventListener('click', () => {
+      window.open('https://api.whatsapp.com/send?text=' + encodeURIComponent(mensaje(leerDatos())), '_blank', 'noopener,noreferrer');
+    });
+    $('cbFbListo').addEventListener('click', () => completar());
+    $('cbFbVolver').addEventListener('click', () => mostrarSeccion('form'));
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') guardarActual(false); });
+    window.addEventListener('pagehide', () => guardarActual(false));
+  }
+
+  /* ---------------------------------------------------------------- arranque */
+  async function iniciar() {
+    montar();
+    $('cbFecha').value = hoy();
+    sincronizarListas();
+    observarListas();
+    enlazar();
+    mostrarTodasLasFotos();
+    db = await abrirDB();
+    if (!db) avisoDb('Este navegador no permite guardar pendientes con fotografías (¿modo privado?). Puedes registrar y compartir, pero no dejar un registro pendiente.');
+    await purgarCompletados();
+    await restaurarActual();
+    asegurarRegistroId(null);
+    await refrescarPendientes();
+    window.tutransCombustibleListo = true;
+    emitir('abierto', { refId: estado.editandoId, registroId: $('cbRegistroId').value });
+  }
+
+  /* Resumen de registros guardados, SIN fotografías, para el índice de actividades. null si no hay IndexedDB. */
+  async function listarResumen() {
+    if (!db) return null;
+    try {
+      return (await dbTodos()).filter(r => r.estado === 'pendiente' || r.estado === 'completado').map(r => ({
+        ref: r.id, registroId: (r.data && r.data.registroId) || undefined, estado: r.estado, resumen: resumenDe(r.data || {}, r.fotos || {})
+      }));
+    } catch (e) { return null; }
+  }
+
+  /* Fase 5 · datos para los recordatorios. Las fotografías NO salen de aquí: solo se informa si existen (booleanos).
+     Devuelve los pendientes guardados y, aparte, el formulario en curso (respaldo automático). null si no hay IndexedDB. */
+  async function listarParaRecordatorios() {
+    if (!db) return null;
+    try {
+      const todos = await dbTodos();
+      const ev = f => ({ km: !!(f && f.km), factura: !!(f && f.factura), tanques: !!(f && f.tanques) });
+      const iso = ms => (ms ? new Date(ms).toISOString() : null);
+      const registros = todos.filter(r => r.estado === 'pendiente').map(r => ({ ref: r.id, estado: 'pendiente', datos: r.data || {}, evidencias: ev(r.fotos), actualizado: iso(r.actualizado) }));
+      const a = todos.find(r => r.id === ID_ACTUAL), af = todos.find(r => r.id === ID_ACTUAL_FOTOS);
+      const actual = a && a.data ? { ref: ID_ACTUAL, registroId: a.data.registroId || null, editandoId: a.editandoId || null, datos: a.data, evidencias: ev(af && af.fotos), actualizado: iso(a.actualizado) } : null;
+      return { registros, actual };
+    } catch (e) { return null; }
+  }
+
+  window.tutransCombustible = {
+    contarPendientes, listarResumen, listarParaRecordatorios,
+    /* Abre un pendiente guardado en el formulario (pide confirmación si hay un registro sin guardar). */
+    abrirPendiente: id => continuarPendiente(id),
+    /* Solo lectura: nombres de lo que falta según la validación de este formulario (para comprobar paridad con el motor). */
+    faltantesDe: (d, fotos) => faltantes(d || {}, fotos || {}).map(x => x.falta),
+    alMostrar() { sincronizarListas(); refrescarPendientes(); },
+    cerrarCamara,
+    /* Solo lectura, para pruebas y soporte. */
+    diagnostico() {
+      return {
+        camaraActiva: !!flujo,
+        editandoId: estado.editandoId,
+        registroId: $('cbRegistroId').value,
+        sucio: estado.sucio,
+        fotos: Object.fromEntries(FOTOS.map(f => [f.id, estado.fotos[f.id] ? { bytes: estado.fotos[f.id].size, version: estado.versiones[f.id] } : null])),
+        almacenamientoLocal: !!db
+      };
+    }
+  };
+
+  iniciar();
+})();
