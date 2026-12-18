@@ -213,6 +213,7 @@
       cerrar(clave, firma, ahora) {
         mutar(o => { const e = o.estados[clave] || (o.estados[clave] = {}); e.cerrado_firma = firma; e.cerrado_en = new Date(ahoraMs(ahora)).toISOString(); e.actualizado_en = e.cerrado_en; });
       },
+      eliminar(clave) { if (Object.prototype.hasOwnProperty.call(B.leer().estados, clave)) mutar(o => { delete o.estados[clave]; }); },
       reactivar(clave, ahora) {
         mutar(o => { const e = o.estados[clave]; if (e) { e.posponer_hasta = null; e.cerrado_firma = null; e.cerrado_en = null; e.actualizado_en = new Date(ahoraMs(ahora)).toISOString(); } });
       },

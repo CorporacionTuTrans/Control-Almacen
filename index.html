@@ -122,14 +122,13 @@ const draftFields=['nombre','fecha','tipo','cliente','km','origen','destino','ve
 let activeDraft=null;
 function getAllDrafts(){try{const a=JSON.parse(localStorage.getItem(DRAFT_KEY)||'[]');return Array.isArray(a)?a:[]}catch{return []}}
 function getDrafts(){return getAllDrafts().filter(d=>d && d.estado!=='descartado')}
-function persistDrafts(a){try{const historial=getAllDrafts().filter(d=>d && d.estado==='descartado');localStorage.setItem(DRAFT_KEY,JSON.stringify([...a,...historial]));return true}catch{alert('No se pudo guardar. Revisa el espacio disponible del navegador.');return false}}
+function persistDrafts(a){try{localStorage.setItem(DRAFT_KEY,JSON.stringify(a));return true}catch{alert('No se pudo guardar. Revisa el espacio disponible del navegador.');return false}}
 function cancelarPendienteAlmacen(id){
  const d=getDrafts().find(x=>x.id===id);if(!d)return false;
- if(!confirm('¿Cancelar este registro pendiente? Dejará de aparecer como pendiente y se conservará su historial en este dispositivo.'))return false;
+ if(!confirm('¿Cancelar este registro pendiente? Se eliminará definitivamente de este dispositivo y volverás al inicio.'))return false;
  const activo=activeDraft===id;
- const data=activo?Object.fromEntries(draftFields.map(k=>[k,v(k)])):d.data;
- const descartado={...d,data,estado:'descartado',descartadoEn:new Date().toISOString()};
- try{localStorage.setItem(DRAFT_KEY,JSON.stringify(getAllDrafts().map(x=>x.id===id?descartado:x)))}catch(e){alert('No se pudo cancelar. El registro sigue pendiente.');return false}
+ if(!persistDrafts(getDrafts().filter(x=>x.id!==id)))return false;
+ try{const auto=JSON.parse(localStorage.getItem(AUTOSAVE_KEY)||'null');if(auto&&auto.activeDraft===id)localStorage.removeItem(AUTOSAVE_KEY)}catch(e){}
  emitirAlmacen('eliminado',id);
  if(activo){
   activeDraft=null;cerrarCamara();Object.keys(fotosCamara).forEach(k=>delete fotosCamara[k]);
@@ -138,17 +137,17 @@ function cancelarPendienteAlmacen(id){
   $('tipo').value='CARGA';$('vehiculo').value='TRACTO';$('fecha').value=new Date().toLocaleDateString('en-CA');
   syncVehicle();syncMotivo();if(window.tutransJornada)$('registroId').value=window.tutransJornada.uuid();render();autoSave();emitirAlmacen('nuevo',null);
  }
- refreshDrafts();toast('Registro cancelado. Se conservó el historial.');return true
+ refreshDrafts();location.replace('#inicio');return true
 }
 $('cancelDraft').addEventListener('click',()=>cancelarPendienteAlmacen($('drafts').value));
 $('drafts').addEventListener('change',()=>{$('cancelDraft').disabled=!$('drafts').value});
 window.tutransCancelarPendienteAlmacen=cancelarPendienteAlmacen;
 function refreshDrafts(){const sel=$('drafts');sel.innerHTML='<option value="">Seleccionar registro pendiente</option>';getDrafts().sort((a,b)=>b.updated.localeCompare(a.updated)).forEach(d=>{const o=document.createElement('option');o.value=d.id;o.textContent=d.data.tipo+' · '+(d.data.nombre||'Sin conductor')+' · '+(d.data.cliente||'Sin cliente')+' · '+new Date(d.updated).toLocaleString('es-PE');sel.appendChild(o)});sel.value=activeDraft||'';$('cancelDraft').disabled=!sel.value}
-function saveDraft(){if(activeDraft&&getAllDrafts().some(d=>d.id===activeDraft&&d.estado==='descartado')){alert('Este registro ya fue cancelado. Inicia uno nuevo.');return}if(!v('nombre')){alert('Selecciona o escribe el conductor antes de guardar.');$('nombre').focus();return}const data={};draftFields.forEach(id=>data[id]=v(id));const all=getDrafts();const id=activeDraft||('draft-'+Date.now()+'-'+Math.random().toString(36).slice(2,8));const index=all.findIndex(d=>d.id===id);const item={id,data,updated:new Date().toISOString()};if(index<0)all.push(item);else all[index]=item;if(persistDrafts(all)){activeDraft=id;refreshDrafts();emitirAlmacen('guardado',id);toast('Pendiente guardado en este celular. Las fotografías deben adjuntarse al finalizar.')}} 
+function saveDraft(){if(activeDraft&&!getDrafts().some(d=>d.id===activeDraft)){alert('Este registro ya fue cancelado. Inicia uno nuevo.');return}if(!v('nombre')){alert('Selecciona o escribe el conductor antes de guardar.');$('nombre').focus();return}const data={};draftFields.forEach(id=>data[id]=v(id));const all=getDrafts();const id=activeDraft||('draft-'+Date.now()+'-'+Math.random().toString(36).slice(2,8));const index=all.findIndex(d=>d.id===id);const item={id,data,updated:new Date().toISOString()};if(index<0)all.push(item);else all[index]=item;if(persistDrafts(all)){activeDraft=id;refreshDrafts();emitirAlmacen('guardado',id);toast('Pendiente guardado en este celular. Las fotografías deben adjuntarse al finalizar.')}} 
 $('saveDraft').addEventListener('click',saveDraft);
 $('drafts').addEventListener('change',()=>{const d=getDrafts().find(x=>x.id===$('drafts').value);if(!d)return;activeDraft=d.id;['tipo','vehiculo'].forEach(id=>$(id).value=d.data[id]||$(id).value);syncVehicle();draftFields.filter(id=>!['tipo','vehiculo','tracto','acoplado','camion'].includes(id)).forEach(id=>$(id).value=d.data[id]||'');['tracto','acoplado','camion'].forEach(id=>{if(d.data[id]&&![...$(id).options].some(o=>o.value===d.data[id])){const o=document.createElement('option');o.value=d.data[id];o.textContent=d.data[id];$(id).appendChild(o)}$(id).value=d.data[id]||''});syncMotivo();render();emitirAlmacen('abierto',d.id);toast('Pendiente recuperado. Continúa completando los horarios.')});
 function syncMotivo(){const carga=v('tipo')==='CARGA',retorno=v('tipo')==='RETORNO';$('kmSection').hidden=!carga;$('km').required=carga;$('certSection').hidden=!retorno;$('certificado').required=false;$('comisionistaSection').hidden=!retorno;$('cliente').required=retorno;render()}
-function validateComplete(){syncMotivo();if(!$('form').reportValidity()){toast('Completa los datos obligatorios antes de finalizar.');return false}if(v('tipo')==='RETORNO'&&!evidencia('certificado')){alert('Falta la foto del certificado.');return false}const missing=fields.filter(([id])=>!v(id));if(missing.length){alert('Faltan horarios: '+missing.map(([id,label])=>label).join(', '));return false}return true}
+function validateComplete(){if(activeDraft&&!getDrafts().some(d=>d.id===activeDraft)){alert('Este pendiente ya no está disponible. Inicia un registro nuevo.');return false}syncMotivo();if(!$('form').reportValidity()){toast('Completa los datos obligatorios antes de finalizar.');return false}if(v('tipo')==='RETORNO'&&!evidencia('certificado')){alert('Falta la foto del certificado.');return false}const missing=fields.filter(([id])=>!v(id));if(missing.length){alert('Faltan horarios: '+missing.map(([id,label])=>label).join(', '));return false}return true}
 $('tipo').addEventListener('change',syncMotivo);
 $('form').addEventListener('submit',()=>{if(activeDraft&&validateComplete()){persistDrafts(getDrafts().filter(d=>d.id!==activeDraft));activeDraft=null;refreshDrafts()}});
 refreshDrafts();syncMotivo();
@@ -168,7 +167,7 @@ function restoreAutoSave(){
   }}catch(e){}
   let item;try{item=JSON.parse(localStorage.getItem(AUTOSAVE_KEY)||'null')}catch{}
   if(!item||!item.data)return;
-  if(item.activeDraft&&getAllDrafts().some(d=>d.id===item.activeDraft&&d.estado==='descartado')){try{localStorage.removeItem(AUTOSAVE_KEY)}catch(e){}return}
+  if(item.activeDraft&&!getDrafts().some(d=>d.id===item.activeDraft)){try{localStorage.removeItem(AUTOSAVE_KEY)}catch(e){}return}
   const data=item.data;
   ['tipo','vehiculo'].forEach(id=>{if(data[id])$(id).value=data[id]});
   syncVehicle();
@@ -176,6 +175,8 @@ function restoreAutoSave(){
   ['tracto','acoplado','camion'].forEach(id=>{if(data[id]&&![...$(id).options].some(o=>o.value===data[id])){const o=document.createElement('option');o.value=data[id];o.textContent=data[id];$(id).appendChild(o)}$(id).value=data[id]||''});
   activeDraft=item.activeDraft||null;refreshDrafts();syncMotivo();render();
 }
+/* Limpiar descartados de versiones anteriores, sin tocar pendientes ni directorios. */
+if(getAllDrafts().some(d=>d&&d.estado==='descartado'))persistDrafts(getDrafts());
 restoreAutoSave();
 $('form').addEventListener('input',autoSave);
 $('form').addEventListener('change',autoSave);

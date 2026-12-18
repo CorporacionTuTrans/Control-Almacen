@@ -432,7 +432,7 @@
     try {
       const a = await dbGet(ID_ACTUAL);
       if (!a) return;
-      if (a.editandoId && (await dbGet(a.editandoId))?.estado === 'descartado') { await borrarActual(); return; }
+      if (a.editandoId && (!(await dbGet(a.editandoId)) || (await dbGet(a.editandoId))?.estado === 'descartado')) { await borrarActual(); return; }
       const f = (await dbGet(ID_ACTUAL_FOTOS)) || { fotos: {} };
       const rec = { id: a.editandoId, data: a.data, fotos: f.fotos };
       const hay = a.data && (a.data.nombre || a.data.unidad || a.data.hora || a.data.km || a.data.cantidad || a.data.obs || FOTOS.some(x => f.fotos[x.id]));
@@ -478,7 +478,7 @@
     const id = estado.editandoId || d.registroId || idNuevo();
     const rec = { id, estado: 'pendiente', data: d, fotos: { ...estado.fotos }, actualizado: Date.now() };
     try {
-      if ((await dbGet(id))?.estado === 'descartado') { toast('Este registro ya fue cancelado. Inicia uno nuevo.'); return; }
+      if ((estado.editandoId && !(await dbGet(id))) || (await dbGet(id))?.estado === 'descartado') { toast('Este registro ya fue cancelado. Inicia uno nuevo.'); return; }
       await dbPut(rec);
     } catch (e) { toast('No se pudo guardar. Revisa el espacio disponible del celular.'); return; }
     estado.editandoId = id; estado.sucio = false;
@@ -502,21 +502,20 @@
     } catch (e) { toast('No se pudo abrir el pendiente.'); }
   }
   async function eliminarPendiente(id) {
-    if (!confirm('¿Cancelar este registro pendiente? Se conservarán sus datos en el historial de este dispositivo; se liberarán sus fotografías.')) return false;
-    let rec;
+    if (!confirm('¿Cancelar este registro pendiente? Se eliminará definitivamente con sus fotografías y volverás al inicio.')) return false;
     try {
-      rec = await dbGet(id);
+      const rec = await dbGet(id);
       if (!rec || rec.estado !== 'pendiente') return false;
-      const activo = estado.editandoId === id;
-      const data = activo ? leerDatos() : rec.data;
-      const fotos = activo ? estado.fotos : rec.fotos;
-      await dbPut({ ...rec, data, estado: 'descartado', descartadoEn: Date.now(), actualizado: Date.now(),
-        fotos: {}, evidenciasDescartadas: Object.fromEntries(FOTOS.map(f => [f.id, !!(fotos && fotos[f.id])])) });
+      // Una sola transacción: borrar registro y, si corresponde, su respaldo automático.
+      await transaccion('readwrite', s => {
+        s.delete(id);
+        if (estado.editandoId === id) { s.delete(ID_ACTUAL); s.delete(ID_ACTUAL_FOTOS); }
+      });
     } catch (e) { toast('No se pudo cancelar. El registro sigue pendiente.'); return false; }
     if (estado.editandoId === id) { clearTimeout(temporizadorAuto); await cerrarCamara(); limpiarFormulario(); await borrarActual(); mostrarSeccion('form'); }
     emitir('eliminado', { refId: id });
     await refrescarPendientes();
-    toast('Registro cancelado. Se conservó el historial.');
+    location.replace('#inicio');
     return true;
   }
 
@@ -536,7 +535,7 @@
     if (!db) return;
     try {
       const limite = Date.now() - RETENCION_COMPLETADOS_MS;
-      for (const r of await dbTodos()) if (r.estado === 'completado' && (r.completadoEn || 0) < limite) await dbDel(r.id);
+      for (const r of await dbTodos()) if (r.estado === 'descartado' || (r.estado === 'completado' && (r.completadoEn || 0) < limite)) await dbDel(r.id);
     } catch (e) { /* sin acción */ }
   }
 
@@ -565,6 +564,7 @@
 
   async function finalizar(ev) {
     ev.preventDefault();
+    if (db && estado.editandoId && !(await dbGet(estado.editandoId))) { toast('El pendiente ya no está disponible. Inicia un nuevo registro.'); return; }
     const d = leerDatos();
     const faltan = faltantes(d, estado.fotos);
     mostrarErrores(faltan);
@@ -660,7 +660,7 @@
   async function listarResumen() {
     if (!db) return null;
     try {
-      return (await dbTodos()).filter(r => ['pendiente','completado','descartado'].includes(r.estado)).map(r => ({
+      return (await dbTodos()).filter(r => ['pendiente','completado'].includes(r.estado)).map(r => ({
         ref: r.id, registroId: (r.data && r.data.registroId) || undefined, estado: r.estado, resumen: resumenDe(r.data || {}, r.fotos || {})
       }));
     } catch (e) { return null; }

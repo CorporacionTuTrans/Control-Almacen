@@ -10,13 +10,13 @@
  * No se tocan las claves de almacén ni el IndexedDB de combustible.
  *
  * Reglas que esta capa garantiza:
- *   - Nunca se borra información: se revoca, se cierra o se descarta, y todo queda en el historial.
+ *   - Cerrar/cancelar elimina la jornada y sus vínculos; descartar elimina la actividad y sus vínculos.
  *   - Una actividad tiene como máximo UN vínculo vigente.
  *   - Vincular exige confirmación explícita (confirmadoPorConductor: true). Nada se vincula por coincidencia.
- *   - Una jornada cerrada no recibe vínculos nuevos ni se le quitan actividades hasta que se reabra.
+ *   - Las operaciones válidas se conservan independientemente de la jornada eliminada.
  *   - Los registros anteriores a esta versión entran como actividades SIN vínculo ("Sin jornada").
  *   - El código de jornada se genera una vez y no cambia nunca.
- *   - Las copias de seguridad: antes de cada escritura se conserva la versión anterior; un archivo dañado
+ *   - Las escrituras ordinarias conservan una copia anterior; las eliminaciones limpian esa copia. Un archivo dañado
  *     se aparta (no se sobrescribe) y se recupera la última copia buena.
  */
 (() => {
@@ -77,23 +77,24 @@
                        : 'Se detectó un archivo de jornadas dañado. Se conservó aparte y se empezó uno nuevo.';
     return rec || vacio();
   }
-  function escribir(s) {
+  function escribir(s, definitivo = false) {
     const nuevo = JSON.stringify(s);
     let previo = null;
     try { previo = localStorage.getItem(CLAVE); } catch (e) { /* sin acción */ }
     try {
-      if (previo !== null && parsear(previo)) localStorage.setItem(CLAVE_RESPALDO, previo);
+      if (definitivo) localStorage.removeItem(CLAVE_RESPALDO);
+      else if (previo !== null && parsear(previo)) localStorage.setItem(CLAVE_RESPALDO, previo);
       localStorage.setItem(CLAVE, nuevo);
     } catch (e) {
       throw new Error('ALMACENAMIENTO_NO_DISPONIBLE');
     }
   }
   /* Lee, aplica el cambio y guarda SOLO si algo cambió realmente (así una lectura de recordatorios no reescribe nada). */
-  function mutar(fn) {
+  function mutar(fn, definitivo = false) {
     const s = leer();
     const antes = JSON.stringify(s);
     const r = fn(s);
-    if (JSON.stringify(s) !== antes) escribir(s);
+    if (JSON.stringify(s) !== antes) escribir(s, typeof definitivo === 'function' ? definitivo() : definitivo);
     return r;
   }
 
@@ -123,36 +124,35 @@
       return j;
     }));
   }
-  function cambiarEstadoJornada(id, tipo, motivo) {
-    return vista(mutar(s => {
-      const j = s.jornadas.find(x => x.id === id);
-      if (!j) throw new Error('JORNADA_NO_EXISTE');
-      const actual = estadoDe(j);
-      if (actual === 'cancelada') throw new Error('JORNADA_CANCELADA');
-      if (tipo === 'cerrada' && actual === 'cerrada') throw new Error('YA_CERRADA');
-      if (tipo === 'reabierta' && actual === 'abierta') throw new Error('YA_ABIERTA');
-      j.eventos.push({ id: uuid(), tipo, en: ahora(), motivo: motivo || null });
-      return j;
-    }));
-  }
-  const cerrarJornada = (id, motivo) => cambiarEstadoJornada(id, 'cerrada', motivo);
-  const reabrirJornada = (id, motivo) => cambiarEstadoJornada(id, 'reabierta', motivo);
-
-  /* La cancelación es una anulación, no un borrado. Revoca los vínculos vigentes
-     de forma atómica; no cambia ni elimina los registros de almacén o combustible. */
-  function cancelarJornada(id, { confirmadoPorConductor = false } = {}) {
+  /* Eliminación definitiva de la agrupación. Las operaciones válidas son independientes. */
+  function eliminarJornada(id, { confirmadoPorConductor = false } = {}) {
     if (confirmadoPorConductor !== true) throw new Error('FALTA_CONFIRMACION');
-    return vista(mutar(s => {
-      const j = s.jornadas.find(x => x.id === id);
-      if (!j) throw new Error('JORNADA_NO_EXISTE');
-      if (estadoDe(j) === 'cancelada') throw new Error('JORNADA_CANCELADA');
-      const instante = ahora();
-      j.eventos.push({ id: uuid(), tipo: 'cancelada', en: instante, motivo: 'cancelada por el conductor' });
-      s.vinculos.filter(v => v.jornada_id === id && !v.revocado_en).forEach(v => {
-        v.revocado_en = instante; v.motivo = 'jornada cancelada';
-      });
-      return j;
-    }));
+    return mutar(s => {
+      if (!s.jornadas.some(j => j.id === id)) throw new Error('JORNADA_NO_EXISTE');
+      const vinculadas = new Set(s.vinculos.filter(v => v.jornada_id === id && !v.revocado_en).map(v => v.actividad_id));
+      s.actividades.forEach(a => { if (a.estado === 'completado' && vinculadas.has(a.id)) a.oculta_sin_jornada = true; });
+      s.jornadas = s.jornadas.filter(j => j.id !== id);
+      s.vinculos = s.vinculos.filter(v => v.jornada_id !== id);
+      return true;
+    }, true);
+  }
+  const cerrarJornada = eliminarJornada, cancelarJornada = eliminarJornada;
+  function reabrirJornada() { throw new Error('JORNADA_NO_EXISTE'); }
+
+  /* Se eliminan también los cierres y descartes de versiones anteriores, manteniendo las operaciones válidas. */
+  function purgarHistorial() {
+    const resultado = mutar(s => {
+      const cerradas = new Set(s.jornadas.filter(j => estadoDe(j) !== 'abierta').map(j => j.id));
+      const descartadas = new Set(s.actividades.filter(a => a.estado === 'descartado').map(a => a.id));
+      const vinculadas = new Set(s.vinculos.filter(v => cerradas.has(v.jornada_id) && !v.revocado_en).map(v => v.actividad_id));
+      s.actividades.forEach(a => { if (a.estado === 'completado' && vinculadas.has(a.id)) a.oculta_sin_jornada = true; });
+      s.jornadas = s.jornadas.filter(j => !cerradas.has(j.id));
+      s.actividades = s.actividades.filter(a => !descartadas.has(a.id));
+      s.vinculos = s.vinculos.filter(v => !cerradas.has(v.jornada_id) && !descartadas.has(v.actividad_id));
+    }, true);
+    const respaldo = parsear(localStorage.getItem(CLAVE_RESPALDO));
+    if(respaldo && (respaldo.jornadas.some(j=>estadoDe(j)!=='abierta') || respaldo.actividades.some(a=>a.estado==='descartado'))) localStorage.removeItem(CLAVE_RESPALDO);
+    return resultado;
   }
 
   function listarJornadas({ estado } = {}) {
@@ -194,15 +194,17 @@
   const obtenerActividad = id => clon(leer().actividades.find(x => x.id === id) || null);
   const actividadPorRef = (modulo, ref) => clon(leer().actividades.find(x => x.modulo === modulo && x.ref_local === ref) || null);
   const marcarDescartada = id => mutar(s => {
-    const a = s.actividades.find(x => x.id === id);
-    if (a && a.estado !== 'descartado') { a.estado = 'descartado'; a.historial_estados.push({ estado: 'descartado', en: ahora() }); a.actualizada_en = ahora(); }
-  });
+    s.actividades = s.actividades.filter(a => a.id !== id);
+    s.vinculos = s.vinculos.filter(v => v.actividad_id !== id);
+  }, true);
 
   /* Sincroniza el índice con lo que existe en cada módulo. Solo CREA o ACTUALIZA resúmenes; nunca vincula
-     (los registros anteriores quedan "Sin jornada") y nunca elimina (lo que ya no existe se marca descartado). */
+     (los registros anteriores quedan "Sin jornada"); elimina índices de pendientes que ya no existen. */
   function reconciliar({ almacen, combustible }) {
+    let purga = false;
     mutar(s => {
       const upsert = (modulo, ref, idPropuesto, estado, resumen) => {
+        if (estado === 'descartado') return;
         let a = s.actividades.find(x => x.modulo === modulo && x.ref_local === ref) ||
                 (esUUID(idPropuesto) && s.actividades.find(x => x.id === idPropuesto)) || null;
         if (!a) {
@@ -219,17 +221,18 @@
         return a;
       };
       const vistos = { almacen: new Set(), combustible: new Set() };
-      (almacen || []).forEach(r => { vistos.almacen.add(r.ref); upsert('almacen', r.ref, r.registroId, r.estado || 'pendiente', r.resumen); });
-      (combustible || []).forEach(r => { vistos.combustible.add(r.ref); upsert('combustible', r.ref, r.registroId, r.estado || 'pendiente', r.resumen); });
-      /* Pendientes que ya no existen en su módulo: se marcan descartados (historial intacto). */
-      s.actividades.forEach(a => {
+      (almacen || []).forEach(r => { if (r.estado === 'descartado') return; vistos.almacen.add(r.ref); upsert('almacen', r.ref, r.registroId, r.estado || 'pendiente', r.resumen); });
+      (combustible || []).forEach(r => { if (r.estado === 'descartado') return; vistos.combustible.add(r.ref); upsert('combustible', r.ref, r.registroId, r.estado || 'pendiente', r.resumen); });
+      /* Pendientes que ya no existen: eliminar sus índices y vínculos. */
+      const borradas = new Set(s.actividades.filter(a => {
         const lista = vistos[a.modulo];
         const leido = a.modulo === 'almacen' ? Array.isArray(almacen) : Array.isArray(combustible);
-        if (leido && a.estado === 'pendiente' && a.ref_local && !lista.has(a.ref_local)) {
-          a.estado = 'descartado'; a.historial_estados.push({ estado: 'descartado', en: ahora() }); a.actualizada_en = ahora();
-        }
-      });
-    });
+        return a.estado === 'descartado' || (leido && a.estado === 'pendiente' && a.ref_local && !lista.has(a.ref_local));
+      }).map(a => a.id));
+      purga = borradas.size > 0;
+      s.actividades = s.actividades.filter(a => !borradas.has(a.id));
+      s.vinculos = s.vinculos.filter(v => !borradas.has(v.actividad_id));
+    }, () => purga);
   }
 
   /* ------------------------------------------------------------------ vínculos */
@@ -284,7 +287,7 @@
   function actividadesSinJornada() {
     const s = leer();
     const con = new Set(s.vinculos.filter(v => !v.revocado_en).map(v => v.actividad_id));
-    return clon(s.actividades.filter(a => !con.has(a.id) && a.estado !== 'descartado').sort((a, b) => b.creada_en.localeCompare(a.creada_en)));
+    return clon(s.actividades.filter(a => !con.has(a.id) && a.estado !== 'descartado' && !(a.estado === 'completado' && a.oculta_sin_jornada)).sort((a, b) => b.creada_en.localeCompare(a.creada_en)));
   }
 
   /* Advertencias informativas: nunca bloquean y nunca vinculan. */
@@ -353,11 +356,12 @@
     return p;
   }
 
+  try { purgarHistorial(); } catch(e) { avisoLectura = 'No se pudo limpiar el historial anterior; revisa el almacenamiento del navegador.'; }
   window.tutransJornada = {
     CLAVE, CLAVE_RESPALDO, HORAS_AVISO, TIPOS,
     uuid, esUUID,
     avisoLectura: () => avisoLectura,
-    crearJornada, cerrarJornada, reabrirJornada, cancelarJornada, listarJornadas, obtenerJornada,
+    crearJornada, cerrarJornada, reabrirJornada, cancelarJornada, purgarHistorial, listarJornadas, obtenerJornada,
     registrarActividad, obtenerActividad, actividadPorRef, marcarDescartada, reconciliar,
     vincular, quitarVinculo, vinculoVigenteDe, historialVinculos, actividadesDeJornada, actividadesSinJornada,
     advertencias, coincide, lineaMensaje, resumenInicio, exportarParaMigracion, verificarIntegridad

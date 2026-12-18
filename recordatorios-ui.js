@@ -234,7 +234,7 @@
       ev.preventDefault(); b.disabled = true;
       try {
         const ok = rec.modulo === 'almacen' ? window.tutransCancelarPendienteAlmacen(rec.ref_local) : await window.tutransCombustible.cancelarPendiente(rec.ref_local);
-        if(ok) { mensaje = {tipo:'ok',texto:'Registro cancelado. Se conservó su historial en este dispositivo.'}; await refrescar(); renderInicio(); }
+        if(ok) { try { estado.eliminar(rec.clave); } catch(e) {} mensaje = {tipo:'ok',texto:'Registro cancelado y eliminado.'}; await refrescar(); renderInicio(); }
       } finally { b.disabled = false; }
     }
     else if (acc === 'posponer' && rec) { ev.preventDefault(); conEstado(() => estado.posponer(rec.clave), `Aviso pospuesto hasta las ${hora(new Date(Date.now() + R.HORAS_POSPONER_DEFECTO * 3600000).toISOString())}. Tu registro sigue guardado.`); }
@@ -254,6 +254,7 @@
   document.addEventListener('tutrans:actividad', ev => {
     const d = (ev && ev.detail) || {};
     if (!d.modulo) return;
+    if (d.accion === 'eliminado') { try { ultimo.todos.filter(r=>r.modulo===d.modulo && r.ref_local===d.refId).forEach(r=>estado.eliminar(r.clave)); } catch(e) {} }
     if (d.accion === 'finalizado' || d.accion === 'nuevo' || d.accion === 'eliminado') ocultarAvisos();
     clearTimeout(temporizador);
     temporizador = setTimeout(async () => {
