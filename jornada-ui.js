@@ -119,7 +119,7 @@
     if (v && v.jornada) {
       const j = v.jornada, abierta = j.estado === 'abierta';
       if (e.modo === 'elegir') cuerpo = htmlElegir(f.resumen, j.id) + '<div class="j-botones"><button type="button" class="secondary" data-j="cancelar">Volver</button></div>';
-      else if (e.modo === 'confirmar') cuerpo = htmlConfirmarVinculo(f.resumen, T.obtenerJornada(e.jid), etiqueta);
+      else if (e.modo === 'confirmar' && T.obtenerJornada(e.jid)) cuerpo = htmlConfirmarVinculo(f.resumen, T.obtenerJornada(e.jid), etiqueta);
       else if (e.modo === 'quitar') cuerpo = `<div class="j-confirmar"><p><strong>¿Quitar este registro de la jornada ${esc(j.codigo)}?</strong><br><span class="j-sub">El registro quedará sin jornada.</span></p><div class="j-botones"><button type="button" class="primary" data-j="quitar-confirmar">Sí, quitar</button><button type="button" class="secondary" data-j="cancelar">Volver</button></div></div>`;
       else cuerpo = `<div class="jb-vinculado"><span class="j-codigo">${esc(j.codigo)}</span><span>${esc(j.conductor)} · ${esc(j.placa)}</span>${abierta ? '' : '<span class="j-chip j-chip--cerrada">Cerrada</span>'}</div>
         ${j.aviso_24h && abierta ? '<p class="jb-ayuda">Esta jornada lleva más de 24 horas abierta (solo es un aviso).</p>' : ''}
@@ -128,7 +128,7 @@
     } else {
       const n = T.listarJornadas({ estado: 'abierta' }).length;
       if (e.modo === 'elegir') cuerpo = htmlElegir(f.resumen, null) + '<div class="j-botones"><button type="button" class="secondary" data-j="cancelar">Volver</button></div>';
-      else if (e.modo === 'confirmar') cuerpo = htmlConfirmarVinculo(f.resumen, T.obtenerJornada(e.jid), etiqueta);
+      else if (e.modo === 'confirmar' && T.obtenerJornada(e.jid)) cuerpo = htmlConfirmarVinculo(f.resumen, T.obtenerJornada(e.jid), etiqueta);
       else if (e.modo === 'crear') {
         const r = f.resumen, completo = r.conductor && r.placa;
         const dup = completo ? T.listarJornadas({ estado: 'abierta' }).find(j => T.coincide(r, j)) : null;
@@ -159,6 +159,7 @@
       const j = T.obtenerJornada(jid);
       estadoBloque[m] = { modo: 'inicio', aviso: r.sinCambios ? `Ya estaba vinculado a ${j.codigo}.` : `Vinculado a la jornada ${j.codigo}.` };
     } catch (err) { estadoBloque[m] = { modo: e.modo === 'confirmar' ? 'inicio' : e.modo, error: mensajeError(err) }; }
+    try { T.purgarJornadasVacias(); } catch(e) { /* se conserva el aviso */ }
     renderBloque(m);
   }
 
@@ -196,7 +197,7 @@
         return ejecutarVinculo(m, j.id);
       } catch (err) { estadoBloque[m] = { modo: 'crear', error: mensajeError(err) }; }
     } else if (acc === 'quitar-confirmar') {
-      try { T.quitarVinculo(registroId(m), { confirmadoPorConductor: true }); persistir(m); estadoBloque[m] = { modo: 'inicio', aviso: 'El registro quedó sin jornada. ' }; }
+      try { T.quitarVinculo(registroId(m), { confirmadoPorConductor: true }); T.purgarJornadasVacias(); persistir(m); estadoBloque[m] = { modo: 'inicio', aviso: 'El registro quedó sin jornada. ' }; }
       catch (err) { estadoBloque[m] = { modo: 'inicio', error: mensajeError(err) }; }
     }
     void e;
@@ -248,7 +249,8 @@
     if (!MOD[d.modulo]) return;
     try { manejarEvento(d.modulo, d); }
     catch (err) { estadoBloque[d.modulo] = { modo: 'inicio', error: mensajeError(err) }; }
-    renderBloque(d.modulo);
+    if (d.accion === 'eliminado' || d.accion === 'nuevo') Object.keys(MOD).forEach(m => renderBloque(m));
+    else renderBloque(d.modulo);
     /* 'nuevo' y 'finalizado' se emiten ANTES de que el módulo limpie su formulario: se vuelve a dibujar justo
        después para que el bloque refleje el registro nuevo (vacío y sin vínculo), no el anterior. */
     if (d.accion === 'nuevo' || d.accion === 'finalizado') setTimeout(() => renderBloque(d.modulo), 0);
@@ -273,13 +275,22 @@
   /* Solo CREA o ACTUALIZA resúmenes. No vincula (los registros anteriores quedan "Sin jornada") y no elimina. */
   async function reconciliar() {
     let almacen = null, combustible = null;
+    try { combustible = window.tutransCombustible && window.tutransCombustible.listarResumen ? await window.tutransCombustible.listarResumen() : null; } catch (e) { combustible = null; }
     try {
       const raw = localStorage.getItem(CLAVE_ALMACEN_BORRADORES);
       const lista = raw ? JSON.parse(raw) : [];
       if (Array.isArray(lista)) almacen = lista.filter(d => d && d.id).map(d => ({ ref: d.id, registroId: d.data && d.data.registroId, estado: d.estado === 'descartado' ? 'descartado' : 'pendiente', resumen: resumenAlmacenBorrador(d.data || {}) }));
     } catch (e) { almacen = null; }
-    try { combustible = window.tutransCombustible && window.tutransCombustible.listarResumen ? await window.tutransCombustible.listarResumen() : null; } catch (e) { combustible = null; }
-    try { T.reconciliar({ almacen, combustible }); } catch (e) { /* sin espacio: la pantalla sigue mostrando lo ya guardado */ }
+
+    try {
+      const actuales = {};
+      if (Array.isArray(almacen) && T.esUUID($('registroId').value)) actuales.almacen = $('registroId').value;
+      if (Array.isArray(combustible) && window.tutransCombustibleListo && T.esUUID($('cbRegistroId').value)) actuales.combustible = $('cbRegistroId').value;
+      const antes = T.listarJornadas({ estado: 'abierta' }).length;
+      T.reconciliar({ almacen, combustible, actuales });
+      T.purgarJornadasVacias();
+      if (T.listarJornadas({ estado: 'abierta' }).length !== antes) Object.keys(MOD).forEach(m => renderBloque(m));
+    } catch (e) { /* sin espacio: la pantalla sigue mostrando lo ya guardado */ }
   }
 
   /* ================================================================== pantalla #jornada */
@@ -305,7 +316,7 @@
   }
 
   function htmlActividad(a, abierta) {
-    const sel = P.sel && P.sel.aid === a.id ? P.sel : null;
+    const sel = P.sel && P.sel.aid === a.id && (P.sel.modo !== 'confirmar' || T.obtenerJornada(P.sel.jid)) ? P.sel : null;
     const punto = a.modulo === 'combustible' ? 'comb' : 'alm';
     const nombre = a.modulo === 'combustible' ? 'Combustible' : 'Almacén · ' + (TIPO[a.tipo] || a.tipo || 'Operación');
     const unido = !!T.vinculoVigenteDe(a.id);
@@ -361,7 +372,6 @@
     if (!raiz) return;
     const abiertas = T.listarJornadas({ estado: 'abierta' });
     const sueltas = T.actividadesSinJornada();
-    const dup = P.dup ? T.obtenerJornada(P.dup) : null;
     const avisoDatos = T.avisoLectura();
     raiz.innerHTML = `
       <h2 id="jTitulo" class="j-h">Jornadas</h2>
@@ -370,15 +380,6 @@
       ${P.mensaje ? `<p class="j-ok" role="status">${esc(P.mensaje)}</p>` : ''}
       ${P.errorAccion ? `<p class="j-error" role="alert">${esc(P.errorAccion)}</p>` : ''}
       ${htmlResumenGeneral(sueltas)}
-      <section class="j-panel" aria-label="Iniciar jornada">
-        ${P.crear ? `<h3 class="j-h3">Iniciar jornada</h3>
-          <div class="field"><label for="jConductor">Conductor *</label><select id="jConductor">${opcionesDe('nombre', 'Seleccionar conductor')}</select></div>
-          <div class="field"><label for="jUnidad">Unidad y placa *</label><select id="jUnidad">${opcionesDe('unidadAsignada', 'Seleccionar unidad')}</select></div>
-          ${P.error ? `<p class="j-error" role="alert">${esc(P.error)}</p>` : ''}
-          ${dup ? `<p class="j-adv-uno">Ya hay una jornada abierta con estos datos: <strong>${esc(dup.codigo)}</strong>.</p>` : ''}
-          <div class="j-botones"><button type="button" class="primary" data-j="p-crear">${dup ? 'Crear otra de todos modos' : 'Iniciar jornada'}</button><button type="button" class="secondary" data-j="p-crear-cancelar">Volver</button></div>`
-        : '<button type="button" class="primary j-ancho" data-j="p-crear-abrir">Iniciar jornada</button>'}
-      </section>
       <h3 class="j-h3">Jornadas abiertas (${abiertas.length})</h3>
       ${abiertas.length ? abiertas.map(htmlJornada).join('') : '<p class="j-vacio">No hay jornadas abiertas.</p>'}
       <section class="j-panel j-sueltos" aria-labelledby="jSueltos">
@@ -387,7 +388,7 @@
         ${sueltas.length ? `<ul class="j-linea">${sueltas.map(a => htmlActividad(a, true)).join('')}</ul>` : '<p class="j-vacio">No hay registros pendientes de vincular.</p>'}
       </section>
 `;
-    if (P.crear) { $('jConductor').value = P.valConductor; $('jUnidad').value = P.valUnidad; }
+
   }
 
   function afterAccion(msg) { P.mensaje = msg || ''; renderPantalla(); }
@@ -399,19 +400,7 @@
     ev.preventDefault();
     P.errorAccion = '';
     try {
-      if (acc === 'p-crear-abrir') { P.crear = true; P.error = ''; P.dup = null; P.mensaje = ''; }
-      else if (acc === 'p-crear-cancelar') { P.crear = false; P.dup = null; P.error = ''; }
-      else if (acc === 'p-crear') {
-        P.valConductor = $('jConductor').value; P.valUnidad = $('jUnidad').value;
-        const [tipo, placa] = P.valUnidad.split('|');
-        if (!P.valConductor || !placa) { P.error = 'Elige el conductor y la unidad.'; P.dup = null; }
-        else {
-          const existente = T.listarJornadas({ estado: 'abierta' }).find(j => T.coincide({ conductor: P.valConductor, placa }, j));
-          if (existente && P.dup !== existente.id) { P.dup = existente.id; P.error = ''; }
-          else { const j = T.crearJornada({ conductor: P.valConductor, unidad_tipo: tipo, placa }); P.crear = false; P.dup = null; P.error = ''; P.valConductor = P.valUnidad = ''; return afterAccion(`Jornada ${j.codigo} iniciada.`); }
-        }
-      }
-      else if (acc === 'cerrar') {
+      if (acc === 'cerrar') {
         const j = T.obtenerJornada(jid);
         if (confirm(`¿Cerrar la jornada ${j.codigo}? Se eliminará la jornada definitivamente. Sus operaciones válidas se conservarán; los pendientes quedarán sin jornada.`)) { T.cerrarJornada(jid, { confirmadoPorConductor: true }); Object.keys(MOD).forEach(m => { estadoBloque[m] = { modo: 'inicio' }; renderBloque(m); }); if (RU()) RU().refrescar().then(renderPantalla).catch(()=>{}); return afterAccion(`Jornada ${j.codigo} cerrada y retirada.`); }
       }
@@ -435,12 +424,12 @@
       else if (acc === 'p-cancelar') P.sel = null;
       else if (acc === 'p-confirmar') {
         const j = T.obtenerJornada(jid);
-        T.vincular(aid, jid, { confirmadoPorConductor: true }); P.sel = null;
+        T.vincular(aid, jid, { confirmadoPorConductor: true }); T.purgarJornadasVacias(); P.sel = null;
         return afterAccion(`Registro vinculado a ${j.codigo}. `);
       }
       else if (acc === 'p-quitar') {
         const v = T.vinculoVigenteDe(aid);
-        if (confirm(`¿Quitar este registro de la jornada ${v.jornada.codigo}? El registro quedará sin jornada.`)) { T.quitarVinculo(aid, { confirmadoPorConductor: true }); return afterAccion('El registro quedó sin jornada.'); }
+        if (confirm(`¿Quitar este registro de la jornada ${v.jornada.codigo}? El registro quedará sin jornada.`)) { T.quitarVinculo(aid, { confirmadoPorConductor: true }); T.purgarJornadasVacias(); return afterAccion('El registro quedó sin jornada.'); }
       }
       else if (acc === 'p-continuar') {
         const u = RU(), rec = u && u.porRegistro(aid);
@@ -496,6 +485,8 @@
     if (cont && cont.scrollIntoView) cont.scrollIntoView({ block: 'center' });
   }
 
+  /* Limpiar jornadas huérfanas de versiones anteriores antes de mostrar las opciones. */
+  try { T.purgarJornadasVacias(); } catch(e) { /* no se modifican los registros operativos */ }
   /* Arranque: bloques de cada formulario. */
   renderBloque('almacen');
   renderBloque('combustible');

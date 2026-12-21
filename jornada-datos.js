@@ -193,14 +193,30 @@
   }
   const obtenerActividad = id => clon(leer().actividades.find(x => x.id === id) || null);
   const actividadPorRef = (modulo, ref) => clon(leer().actividades.find(x => x.modulo === modulo && x.ref_local === ref) || null);
+  /* Una jornada sin ninguna actividad vigente ya no representa un servicio registrable.
+     Conservar las que tengan al menos una operación válida, incluso completada. */
+  function quitarJornadasVacias(s, candidatas = null) {
+    const validas = new Set(s.actividades.filter(a => a.estado !== 'descartado').map(a => a.id));
+    const ocupadas = new Set(s.vinculos.filter(v => !v.revocado_en && validas.has(v.actividad_id)).map(v => v.jornada_id));
+    const vacias = new Set(s.jornadas.filter(j => (!candidatas || candidatas.has(j.id)) && !ocupadas.has(j.id)).map(j => j.id));
+    if (!vacias.size) return 0;
+    s.jornadas = s.jornadas.filter(j => !vacias.has(j.id));
+    s.vinculos = s.vinculos.filter(v => !vacias.has(v.jornada_id));
+    return vacias.size;
+  }
+  function purgarJornadasVacias() {
+    return mutar(s => quitarJornadasVacias(s), true);
+  }
   const marcarDescartada = id => mutar(s => {
+    const afectadas = new Set(s.vinculos.filter(v => v.actividad_id === id).map(v => v.jornada_id));
     s.actividades = s.actividades.filter(a => a.id !== id);
     s.vinculos = s.vinculos.filter(v => v.actividad_id !== id);
+    quitarJornadasVacias(s, afectadas);
   }, true);
 
   /* Sincroniza el índice con lo que existe en cada módulo. Solo CREA o ACTUALIZA resúmenes; nunca vincula
      (los registros anteriores quedan "Sin jornada"); elimina índices de pendientes que ya no existen. */
-  function reconciliar({ almacen, combustible }) {
+  function reconciliar({ almacen, combustible, actuales = {} }) {
     let purga = false;
     mutar(s => {
       const upsert = (modulo, ref, idPropuesto, estado, resumen) => {
@@ -227,11 +243,14 @@
       const borradas = new Set(s.actividades.filter(a => {
         const lista = vistos[a.modulo];
         const leido = a.modulo === 'almacen' ? Array.isArray(almacen) : Array.isArray(combustible);
-        return a.estado === 'descartado' || (leido && a.estado === 'pendiente' && a.ref_local && !lista.has(a.ref_local));
+        return a.estado === 'descartado' || (leido && a.estado === 'pendiente' && a.ref_local && !lista.has(a.ref_local)) ||
+          (leido && a.estado === 'en_curso' && !a.ref_local && esUUID(actuales[a.modulo]) && a.id !== actuales[a.modulo]);
       }).map(a => a.id));
       purga = borradas.size > 0;
+      const afectadas = new Set(s.vinculos.filter(v => borradas.has(v.actividad_id)).map(v => v.jornada_id));
       s.actividades = s.actividades.filter(a => !borradas.has(a.id));
       s.vinculos = s.vinculos.filter(v => !borradas.has(v.actividad_id));
+      if (quitarJornadasVacias(s, afectadas)) purga = true;
     }, () => purga);
   }
 
@@ -361,7 +380,7 @@
     CLAVE, CLAVE_RESPALDO, HORAS_AVISO, TIPOS,
     uuid, esUUID,
     avisoLectura: () => avisoLectura,
-    crearJornada, cerrarJornada, reabrirJornada, cancelarJornada, purgarHistorial, listarJornadas, obtenerJornada,
+    crearJornada, cerrarJornada, reabrirJornada, cancelarJornada, purgarHistorial, purgarJornadasVacias, listarJornadas, obtenerJornada,
     registrarActividad, obtenerActividad, actividadPorRef, marcarDescartada, reconciliar,
     vincular, quitarVinculo, vinculoVigenteDe, historialVinculos, actividadesDeJornada, actividadesSinJornada,
     advertencias, coincide, lineaMensaje, resumenInicio, exportarParaMigracion, verificarIntegridad
