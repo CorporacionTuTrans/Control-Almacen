@@ -9,7 +9,7 @@
  * Reglas de producto:
  *   - Nada se vincula sin que el conductor lo confirme con un botón. Coincidir en conductor/placa/fecha solo
  *     ordena y resalta sugerencias.
- *   - "Decidir después" no bloquea nada ni pierde el registro.
+ *   - Guardar un pendiente o finalizar exige un vínculo vigente a una jornada abierta.
  *   - El aviso de 24 h es informativo; jamás cierra una jornada.
  */
 (() => {
@@ -120,7 +120,7 @@
       const j = v.jornada, abierta = j.estado === 'abierta';
       if (e.modo === 'elegir') cuerpo = htmlElegir(f.resumen, j.id) + '<div class="j-botones"><button type="button" class="secondary" data-j="cancelar">Volver</button></div>';
       else if (e.modo === 'confirmar' && T.obtenerJornada(e.jid)) cuerpo = htmlConfirmarVinculo(f.resumen, T.obtenerJornada(e.jid), etiqueta);
-      else if (e.modo === 'quitar') cuerpo = `<div class="j-confirmar"><p><strong>¿Quitar este registro de la jornada ${esc(j.codigo)}?</strong><br><span class="j-sub">El registro quedará sin jornada.</span></p><div class="j-botones"><button type="button" class="primary" data-j="quitar-confirmar">Sí, quitar</button><button type="button" class="secondary" data-j="cancelar">Volver</button></div></div>`;
+      else if (e.modo === 'quitar') cuerpo = `<div class="j-confirmar"><p><strong>¿Quitar este registro de la jornada ${esc(j.codigo)}?</strong><br><span class="j-sub">Deberás vincularlo a una jornada abierta antes de volver a guardarlo o finalizarlo.</span></p><div class="j-botones"><button type="button" class="primary" data-j="quitar-confirmar">Sí, quitar</button><button type="button" class="secondary" data-j="cancelar">Volver</button></div></div>`;
       else cuerpo = `<div class="jb-vinculado"><span class="j-codigo">${esc(j.codigo)}</span><span>${esc(j.conductor)} · ${esc(j.placa)}</span>${abierta ? '' : '<span class="j-chip j-chip--cerrada">Cerrada</span>'}</div>
         ${j.aviso_24h && abierta ? '<p class="jb-ayuda">Esta jornada lleva más de 24 horas abierta (solo es un aviso).</p>' : ''}
         ${abierta ? '<div class="j-botones"><button type="button" class="secondary" data-j="cambiar">Cambiar de jornada</button><button type="button" class="j-enlace" data-j="quitar">Quitar vínculo</button><button type="button" class="j-enlace" data-j="cerrar-vinculada">Cerrar jornada</button><button type="button" class="j-enlace j-peligro" data-j="cancelar-vinculada">Cancelar jornada</button></div>'
@@ -138,15 +138,28 @@
              ${dup ? `<p class="j-adv-uno">Ya hay una jornada abierta con estos datos: <strong>${esc(dup.codigo)}</strong>.</p>` : ''}
              <div class="j-botones">${dup ? `<button type="button" class="primary" data-j="seleccionar" data-jid="${dup.id}">Usar ${esc(dup.codigo)}</button><button type="button" class="secondary" data-j="crear-confirmar">Crear otra de todos modos</button>`
                                           : '<button type="button" class="primary" data-j="crear-confirmar">Crear jornada y vincular</button>'}<button type="button" class="j-enlace" data-j="cancelar">Volver</button></div></div>`;
-      } else if (e.modo === 'despues') {
-        cuerpo = '<p class="jb-ayuda">Sin jornada por ahora. Puedes seguir trabajando y vincular este registro después desde Jornada. No se pierde nada.</p><div class="j-botones"><button type="button" class="secondary" data-j="vincular-abierta">Elegir jornada</button></div>';
       } else {
-        cuerpo = `<p class="jb-ayuda">Este registro todavía no pertenece a ninguna jornada. Puedes vincularlo ahora o después.</p>
-          <div class="j-botones"><button type="button" class="secondary" data-j="iniciar">Iniciar jornada</button>${n ? `<button type="button" class="secondary" data-j="vincular-abierta">Vincular a una abierta (${n})</button>` : ''}<button type="button" class="j-enlace" data-j="despues">Decidir después</button></div>`;
+        cuerpo = `<p class="jb-ayuda">Para guardar o finalizar este registro, inicia una jornada o vincúlalo a una jornada abierta. Selecciona primero el conductor y la unidad.</p>
+          <div class="j-botones"><button type="button" class="primary" data-j="iniciar">Iniciar jornada</button>${n ? `<button type="button" class="secondary" data-j="vincular-abierta">Vincular a una abierta (${n})</button>` : ''}</div>`;
       }
     }
     const aviso = e.error ? `<p class="j-error" role="alert">${esc(e.error)}</p>` : (e.aviso ? `<p class="j-ok" role="status">${esc(e.aviso)}</p>` : '');
     cont.innerHTML = `<div class="jb-caja${v && v.jornada ? ' jb-caja--vinculada' : ''}" data-modulo="${m}"><div class="jb-cab"><span class="jb-titulo">Jornada</span><span class="jb-estado">${v && v.jornada ? 'Vinculado' : 'Sin jornada'}</span></div>${cuerpo}${aviso}${T.listarJornadas({ estado: 'abierta' }).length ? '<a class="j-enlace jb-gestionar" href="#jornada">Gestionar jornadas abiertas</a>' : ''}</div>`;
+  }
+
+  /* Consulta el almacenamiento vigente al ejecutar la acción, no solo el estado visual. */
+  function exigirJornadaAbierta(m) {
+    if (!MOD[m] || !listo(m)) return false;
+    const id = registroId(m);
+    const v = id && T.vinculoVigenteDe(id);
+    if (v && v.jornada && v.jornada.estado === 'abierta') return true;
+    estadoBloque[m] = { modo: 'inicio', error: 'Debes iniciar una jornada o vincular este registro a una jornada abierta antes de guardarlo o finalizarlo.' };
+    renderBloque(m);
+    const cont = $(MOD[m].cont);
+    if (cont && cont.scrollIntoView) cont.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    const boton = cont && cont.querySelector('button[data-j="iniciar"], button[data-j="vincular-abierta"]');
+    if (boton) boton.focus({ preventScroll: true });
+    return false;
   }
 
   function ejecutarVinculo(m, jid) {
@@ -171,7 +184,6 @@
     ev.preventDefault();
     if (acc === 'iniciar') estadoBloque[m] = { modo: 'crear' };
     else if (acc === 'vincular-abierta' || acc === 'cambiar') estadoBloque[m] = { modo: 'elegir' };
-    else if (acc === 'despues') estadoBloque[m] = { modo: 'despues' };
     else if (acc === 'seleccionar') estadoBloque[m] = { modo: 'confirmar', jid: b.dataset.jid };
     else if (acc === 'cancelar') estadoBloque[m] = { modo: 'inicio' };
     else if (acc === 'quitar') estadoBloque[m] = { modo: 'quitar' };
@@ -197,7 +209,7 @@
         return ejecutarVinculo(m, j.id);
       } catch (err) { estadoBloque[m] = { modo: 'crear', error: mensajeError(err) }; }
     } else if (acc === 'quitar-confirmar') {
-      try { T.quitarVinculo(registroId(m), { confirmadoPorConductor: true }); T.purgarJornadasVacias(); persistir(m); estadoBloque[m] = { modo: 'inicio', aviso: 'El registro quedó sin jornada. ' }; }
+      try { T.quitarVinculo(registroId(m), { confirmadoPorConductor: true }); T.purgarJornadasVacias(); persistir(m); estadoBloque[m] = { modo: 'inicio', aviso: 'Vincula el registro a una jornada abierta antes de guardarlo o finalizarlo.' }; }
       catch (err) { estadoBloque[m] = { modo: 'inicio', error: mensajeError(err) }; }
     }
     void e;
@@ -491,5 +503,5 @@
   renderBloque('almacen');
   renderBloque('combustible');
 
-  T.ui = { alMostrarPantalla, alMostrarModulo, renderBloque, renderPantalla, reconciliar };
+  T.ui = { alMostrarPantalla, alMostrarModulo, renderBloque, renderPantalla, reconciliar, exigirJornadaAbierta };
 })();

@@ -473,7 +473,17 @@
   }
   async function contarPendientes() { return (await listaPendientes()).length; }
 
+  function exigirJornadaCombustible() {
+    const ui = window.tutransJornada?.ui;
+    if (!ui?.exigirJornadaAbierta) { toast('No se pudo verificar la jornada. Recarga la página e inténtalo nuevamente.'); return false; }
+    if (ui.exigirJornadaAbierta('combustible')) return true;
+    mostrarSeccion('form');
+    ui.exigirJornadaAbierta('combustible');
+    return false;
+  }
+
   async function guardarPendiente() {
+    if (!exigirJornadaCombustible()) return;
     const d = leerDatos();
     if (!d.nombre) { toast('Selecciona el conductor antes de guardar.'); $('cbNombre').focus(); return; }
     if (!db) { toast('Este navegador no permite guardar pendientes con fotografías. Completa y comparte el registro ahora.'); return; }
@@ -481,6 +491,7 @@
     const rec = { id, estado: 'pendiente', data: d, fotos: { ...estado.fotos }, actualizado: Date.now() };
     try {
       if ((estado.editandoId && !(await dbGet(id))) || (await dbGet(id))?.estado === 'descartado') { toast('Este registro ya fue cancelado. Inicia uno nuevo.'); return; }
+      if (!exigirJornadaCombustible()) return;
       await dbPut(rec);
     } catch (e) { toast('No se pudo guardar. Revisa el espacio disponible del celular.'); return; }
     estado.editandoId = id; estado.sucio = false;
@@ -582,6 +593,7 @@
   async function finalizar(ev) {
     ev.preventDefault();
     if (db && estado.editandoId && !(await dbGet(estado.editandoId))) { toast('El pendiente ya no está disponible. Inicia un nuevo registro.'); return; }
+    if (!exigirJornadaCombustible()) return;
     const d = leerDatos();
     const faltan = faltantes(d, estado.fotos);
     mostrarErrores(faltan);
@@ -648,9 +660,10 @@
     $('cbOtro').addEventListener('click', () => { mostrarSeccion('form'); });
     $('cbReabrir').addEventListener('click', reabrirUltimo);
     $('cbFbWhatsapp').addEventListener('click', () => {
+      if (!exigirJornadaCombustible()) return;
       window.open('https://api.whatsapp.com/send?text=' + encodeURIComponent(mensaje(leerDatos())), '_blank', 'noopener,noreferrer');
     });
-    $('cbFbListo').addEventListener('click', () => completar());
+    $('cbFbListo').addEventListener('click', () => { if (exigirJornadaCombustible()) completar(); });
     $('cbFbVolver').addEventListener('click', () => mostrarSeccion('form'));
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') guardarActual(false); });
     window.addEventListener('pagehide', () => guardarActual(false));
