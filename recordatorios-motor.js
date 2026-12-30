@@ -44,9 +44,6 @@
   const REGLAS_COMBUSTIBLE = [
     { clave: 'km',       grupo: 'datos',      etiqueta: 'kilometraje',                  frase: 'Te falta registrar el kilometraje.',                         falta: (d) => !/^\d{1,8}$/.test(limpio(d.km)) },
     { clave: 'cantidad', grupo: 'datos',      etiqueta: 'cantidad de combustible',      frase: 'Te falta la cantidad de combustible abastecido.',            falta: (d) => { const n = Number(limpio(d.cantidad)); return !limpio(d.cantidad) || !(n > 0) || n > 5000; } },
-    { clave: 'foto_km',      grupo: 'evidencias', etiqueta: 'foto del tablero',         frase: 'Te falta la fotografía del tablero con el kilometraje.',     falta: (d, e) => !(e && e.km) },
-    { clave: 'foto_factura', grupo: 'evidencias', etiqueta: 'foto de la factura',       frase: 'Te falta adjuntar la fotografía de la factura.',             falta: (d, e) => !(e && e.factura) },
-    { clave: 'foto_tanques', grupo: 'evidencias', etiqueta: 'foto de los tanques',      frase: 'No olvides fotografiar los tanques abastecidos.',            falta: (d, e) => !(e && e.tanques) },
     { clave: 'nombre',   grupo: 'datos',      etiqueta: 'conductor',                    frase: 'Te falta elegir el conductor.',                              falta: (d) => !limpio(d.nombre) },
     { clave: 'unidad',   grupo: 'datos',      etiqueta: 'unidad y placa',               frase: 'Te falta elegir la unidad y placa.',                         falta: (d) => !limpio(d.unidad) },
     { clave: 'fecha',    grupo: 'datos',      etiqueta: 'fecha',                        frase: 'Te falta indicar la fecha.',                                 falta: (d) => !limpio(d.fecha) },

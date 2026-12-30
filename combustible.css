@@ -26,12 +26,12 @@ textarea:focus{outline:2px solid #8ed9ca;border-color:#8ed9ca}
 #cbRaiz [aria-invalid="true"]{border-color:#c0392b;background:#fff7f6}
 
 /* Fotografías */
-.cb-foto{border:1.5px dashed #d9b27a;background:#fffaf2;border-radius:14px;padding:14px;margin:0 0 14px}
+.cb-foto{border:1.5px dashed #cfd9e3;background:#f8fafc;border-radius:14px;padding:14px;margin:0 0 14px}
 .cb-foto--lista{border:1.5px solid #9fd4c1;background:#f3fbf7}
 .cb-foto--falta{border-color:#c0392b;background:#fff7f6}
 .cb-foto-cab{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .cb-foto-titulo{font-size:14px;font-weight:750;color:#172b43}
-.cb-foto-estado{flex:0 0 auto;padding:3px 10px;border-radius:30px;font-size:12px;font-weight:800;background:#fdf0dc;color:#8a4b00}
+.cb-foto-estado{flex:0 0 auto;padding:3px 10px;border-radius:30px;font-size:12px;font-weight:800;background:#e9eef4;color:#4a5b70}
 .cb-foto--lista .cb-foto-estado{background:#d8f1e8;color:#0a5c49}
 .cb-foto .small{margin:4px 0 10px}
 .cb-btn-foto{width:100%;min-height:46px;margin-top:10px}

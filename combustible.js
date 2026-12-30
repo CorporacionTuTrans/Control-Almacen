@@ -103,7 +103,7 @@
   /* ---------------------------------------------------------------- plantilla */
   function bloqueFoto(f) {
     return `<div class="cb-foto" data-foto="${f.id}">
-      <div class="cb-foto-cab"><span class="cb-foto-titulo">${f.titulo} *</span><span class="cb-foto-estado" data-estado>Falta</span></div>
+      <div class="cb-foto-cab"><span class="cb-foto-titulo">${f.titulo}</span><span class="cb-foto-estado" data-estado>Opcional</span></div>
       <p class="small">${f.ayuda}</p>
       <div class="cb-camara-slot"></div>
       <div class="cb-galeria" data-galeria></div>
@@ -138,8 +138,8 @@
           <div class="field"><label for="cbCantidad">Cantidad de combustible abastecido *</label><div class="time-row"><input id="cbCantidad" type="number" min="0.01" max="5000" step="0.01" inputmode="decimal" required placeholder="Ej. 45.5"><select id="cbMedida" class="cb-medida" aria-label="Unidad de medida"><option value="galones">Galones</option><option value="litros">Litros</option></select></div></div>
           <div class="field"><label for="cbObs">Observaciones</label><textarea id="cbObs" rows="3" maxlength="300" placeholder="Opcional"></textarea></div>
 
-          <div class="section">Fotografías obligatorias (mínimo 3)</div>
-          <p class="small">Se toman con la cámara de esta página, sin salir del formulario. No se pueden subir desde la galería.</p>
+          <div class="section">Fotografías (opcionales)</div>
+          <p class="small">Puedes finalizar sin fotografías o adjuntar las que necesites. Se toman con la cámara de esta página.</p>
           ${FOTOS.map(bloqueFoto).join('')}
           <div class="km-box cb-camara" id="cbCamaraPanel" hidden>
             <label>Cámara integrada</label>
@@ -160,10 +160,10 @@
 
       <section class="panel cb-panel" id="cbFallback" hidden aria-labelledby="cbFallbackTitulo">
         <h2 id="cbFallbackTitulo">Falta un paso para completar</h2>
-        <p class="hint">Este navegador no permite compartir el texto y todas las fotos juntos. El registro todavía <strong>no está completado</strong>.</p>
+        <p class="hint" id="cbFbAviso">Completa el envío en WhatsApp y confírmalo aquí.</p>
         <ol class="cb-pasos">
           <li>Abre WhatsApp con el texto. <button type="button" class="secondary" id="cbFbWhatsapp">Abrir WhatsApp</button></li>
-          <li>Guarda y envía todas las fotos al mismo grupo. <div class="cb-descargas" id="cbFbDescargas"></div></li>
+          <li id="cbFbPasoFotos">Guarda y envía todas las fotos al mismo grupo. <div class="cb-descargas" id="cbFbDescargas"></div></li>
           <li>Cuando todo esté enviado, márcalo. <button type="button" class="primary" id="cbFbListo">Ya envié el texto y todas las fotos</button></li>
         </ol>
         <button type="button" class="cb-enlace" id="cbFbVolver">Volver al formulario</button>
@@ -172,7 +172,7 @@
       <section class="panel cb-panel cb-completado" id="cbCompletado" hidden role="status" aria-labelledby="cbCompTitulo">
         <div class="cb-check" aria-hidden="true">✓</div>
         <h2 id="cbCompTitulo">Registro de combustible completado</h2>
-        <p class="hint">Se compartió por el menú del celular. Verifica que el grupo de WhatsApp haya recibido el texto y todas las fotos.</p>
+        <p class="hint">Verifica que el grupo de WhatsApp haya recibido el texto y, si las adjuntaste, las fotografías.</p>
         <dl class="cb-resumen" id="cbResumen"></dl>
         <p class="small">Todavía no hay guardado en el servidor de TUTRANS. Si necesitas corregirlo en los próximos 3 días, puedes reabrir este registro desde aquí.</p>
         <div class="actions">
@@ -256,7 +256,7 @@
     if (!/^\d{1,8}$/.test(d.km)) r.push({ campo: 'cbKm', error: 'Escribe el kilometraje actual (solo números enteros).', falta: 'kilometraje' });
     const cant = Number(d.cantidad);
     if (!d.cantidad || !(cant > 0) || cant > 5000) r.push({ campo: 'cbCantidad', error: 'Escribe la cantidad abastecida (mayor que 0).', falta: 'cantidad de combustible' });
-    FOTOS.forEach(f => { if (!tieneFoto(fotos, f.id)) r.push({ foto: f.id, error: f.error, falta: f.falta }); });
+    // Las evidencias fotográficas son opcionales; solo los datos son obligatorios.
     return r;
   }
 
@@ -264,7 +264,8 @@
     const [tipo] = (d.unidad || '').split('|');
     const placa = (d.unidad || '').split('|')[1] || '';
     const lineaJ = window.tutransJornada ? window.tutransJornada.lineaMensaje(d.registroId) : '';
-    return `⛽ *CONTROL DE COMBUSTIBLE*\n\n${lineaJ}👤 *Conductor:* ${d.nombre}\n🚛 *Unidad:* ${tipo === 'CAMION' ? 'Camión' : 'Tracto'}\n🔖 *Placa:* ${placa}\n📅 *Fecha:* ${fechaLarga(d.fecha)}\n🕒 *Hora de abastecimiento:* ${d.hora}\n🛣️ *Kilometraje:* ${d.km} km\n⛽ *Combustible abastecido:* ${Number(d.cantidad)} ${d.medida}\n${d.obs ? `📝 *Observaciones:* ${d.obs}\n` : ''}\n📷 *Evidencias:* ${FOTOS.map(f => f.id === 'tanques' ? `Fotos de los tanques (${fotosDe(estado.fotos, f.id).length})` : f.titulo.replace(/ con el kilometraje$/, '')).join(' · ')}`;
+    const adjuntas = FOTOS.filter(f => tieneFoto(estado.fotos, f.id)).map(f => f.id === 'tanques' ? `Fotos de los tanques (${fotosDe(estado.fotos, f.id).length})` : f.titulo.replace(/ con el kilometraje$/, ''));
+    return `⛽ *CONTROL DE COMBUSTIBLE*\n\n${lineaJ}👤 *Conductor:* ${d.nombre}\n🚛 *Unidad:* ${tipo === 'CAMION' ? 'Camión' : 'Tracto'}\n🔖 *Placa:* ${placa}\n📅 *Fecha:* ${fechaLarga(d.fecha)}\n🕒 *Hora de abastecimiento:* ${d.hora}\n🛣️ *Kilometraje:* ${d.km} km\n⛽ *Combustible abastecido:* ${Number(d.cantidad)} ${d.medida}\n${d.obs ? `📝 *Observaciones:* ${d.obs}\n` : ''}\n📷 *Evidencias:* ${adjuntas.length ? adjuntas.join(' · ') : 'Sin fotografías adjuntas'}`;
   }
 
   function resumenDe(d, fotos) {
@@ -340,7 +341,7 @@
     }).join('');
     bloque.classList.toggle('cb-foto--lista', lista.length > 0);
     bloque.classList.remove('cb-foto--falta');
-    bloque.querySelector('[data-estado]').textContent = lista.length ? (id === 'tanques' ? `${lista.length} ${lista.length === 1 ? 'foto' : 'fotos'} ✓` : 'Lista ✓') : 'Falta';
+    bloque.querySelector('[data-estado]').textContent = lista.length ? (id === 'tanques' ? `${lista.length} ${lista.length === 1 ? 'foto' : 'fotos'} ✓` : 'Lista ✓') : 'Opcional';
     const btn = bloque.querySelector('[data-tomar]');
     btn.hidden = id !== 'tanques' && lista.length > 0;
     btn.textContent = lista.length ? '＋ Agregar otra foto' : '📷 Tomar fotografía';
@@ -508,7 +509,7 @@
       return `<li class="cb-item${r.id === estado.editandoId ? ' cb-item--activo' : ''}">
         <div class="cb-item-texto"><strong>${escapar(r.data.nombre || 'Sin conductor')} · ${escapar(placa)}</strong>
         <span>${escapar(fechaLarga(r.data.fecha))} · guardado ${escapar(hora)}</span>
-        <span class="${falt.length ? 'cb-faltan' : 'cb-completo'}">${falt.length ? 'Faltan: ' + escapar(falt.join(', ')) : 'Datos y fotos completos: solo falta finalizar'}</span>
+        <span class="${falt.length ? 'cb-faltan' : 'cb-completo'}">${falt.length ? 'Faltan: ' + escapar(falt.join(', ')) : 'Datos completos: solo falta finalizar'}</span>
         ${etiquetaJornada(r)}</div>
         <div class="cb-item-acciones"><button type="button" class="secondary" data-continuar="${escapar(r.id)}">Continuar</button><button type="button" class="cb-enlace cb-peligro" data-borrar="${escapar(r.id)}">Cancelar registro</button></div></li>`;
     }).join('');
@@ -554,7 +555,7 @@
       cargarRegistro(rec, { editando: true });
       await refrescarPendientes();
       window.scrollTo(0, 0);
-      toast('Pendiente recuperado con sus fotografías. Completa lo que falta.');
+      toast('Pendiente recuperado. Completa lo que falta.');
     } catch (e) { toast('No se pudo abrir el pendiente.'); }
   }
   async function eliminarPendiente(id = null, registroEsperado = null) {
@@ -654,17 +655,25 @@
       const stamp = Date.now();
       const evidencias = prepararArchivos(estado.fotos, stamp);
       const archivos = evidencias.map(e => e.archivo);
-      if (navigator.share && navigator.canShare && navigator.canShare({ files: archivos })) {
+      // Compartir solo texto cuando no haya imágenes; nunca pasar files: [].
+      const envio = { text: mensaje(d), title: 'Control de Combustible' };
+      if (archivos.length) envio.files = archivos;
+      if (navigator.share && (!archivos.length || (navigator.canShare && navigator.canShare({ files: archivos })))) {
         try {
-          await navigator.share({ files: archivos, text: mensaje(d), title: 'Control de Combustible' });
+          await navigator.share(envio);
           await completar();
           return;
         } catch (err) {
           if (err && err.name === 'AbortError') { toast('Se canceló el envío. Tu registro sigue aquí, sin completar.'); return; }
         }
       }
-      /* Sin compartir archivos: no se puede dar por completado. */
+      /* Alternativa: abrir WhatsApp y confirmar manualmente el envío. */
       liberarFallback();
+      $('cbFbPasoFotos').hidden = archivos.length === 0;
+      $('cbFbAviso').textContent = archivos.length
+        ? 'Este navegador no permite compartir el texto y las fotografías juntos. Envía el texto y las imágenes antes de confirmar.'
+        : 'Este registro no tiene fotografías. Envía el texto por WhatsApp antes de confirmar.';
+      $('cbFbListo').textContent = archivos.length ? 'Ya envié el texto y todas las fotos' : 'Ya envié el texto';
       $('cbFbDescargas').innerHTML = archivos.map((a, i) => {
         const u = URL.createObjectURL(a); urlsFallback.push(u);
         return `<a class="cb-descarga" href="${u}" download="${a.name}">Guardar ${evidencias[i].etiqueta}</a>`;
