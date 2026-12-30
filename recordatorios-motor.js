@@ -82,9 +82,9 @@
   function faltantesAlmacen(datos, evidencias) {
     const d = datos || {};
     const f = reglasAlmacen(d).filter(r => r.falta).map(r => ({ clave: r.clave, grupo: r.grupo, etiqueta: r.etiqueta }));
-    /* El certificado de pesos y medidas se adjunta al finalizar (los pendientes no guardan fotos). */
+    /* La Guía Transportista se adjunta al finalizar (los pendientes no guardan fotos). */
     if (limpio(d.tipo) === 'RETORNO' && !(evidencias && evidencias.certificado === true)) {
-      f.push({ clave: 'certificado', grupo: 'evidencias', etiqueta: 'certificado de pesos y medidas', alFinalizar: true });
+      f.push({ clave: 'certificado', grupo: 'evidencias', etiqueta: 'Guía Transportista', alFinalizar: true });
     }
     return f;
   }
@@ -100,7 +100,7 @@
     const c = faltan.find(f => f.clave === 'certificado');
     if (h.length) l.push('Tienes horarios pendientes de completar: ' + h.join(', ') + '.');
     if (d.length) l.push('Faltan datos obligatorios: ' + d.join(', ') + '.');
-    if (c) l.push('Falta adjuntar el certificado de pesos y medidas (se adjunta al finalizar).');
+    if (c) l.push('Falta adjuntar al menos una foto de la Guía Transportista (se adjunta al finalizar).');
     return l;
   }
 

@@ -25,11 +25,11 @@
   const hayCombustible = (d, ev) => !!((d && (d.nombre || d.unidad || d.hora || d.km || d.cantidad || d.obs)) || (ev && (ev.km || ev.factura || ev.tanques)));
   const iso = v => { try { return v ? new Date(v).toISOString() : null; } catch (e) { return null; } };
 
-  /* ¿Está el certificado en la pantalla de almacén para ESTE registro? (los borradores no guardan fotos) */
+  /* ¿Está la guía en la pantalla de almacén para ESTE registro? (los borradores no guardan fotos) */
   function certificadoEnPantalla(ref) {
     try {
       const archivo = document.getElementById('certificado');
-      const hay = (typeof fotosCamara !== 'undefined' && fotosCamara.certificado) || (archivo && archivo.files && archivo.files.length);
+      const hay = (typeof evidencia === 'function' && evidencia('certificado')) || (archivo && archivo.files && archivo.files.length);
       if (!hay) return false;
       const activo = (typeof activeDraft === 'undefined') ? null : activeDraft;
       return ref === null ? activo === null : activo === ref;
