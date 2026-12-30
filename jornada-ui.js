@@ -31,7 +31,8 @@
     JORNADA_CANCELADA: 'La jornada ya está cancelada y no se puede reabrir.',
     JORNADA_ORIGEN_CERRADA: 'La jornada actual ya no está abierta.',
     ALMACENAMIENTO_NO_DISPONIBLE: 'No se pudo guardar en este celular (¿sin espacio?). No se hizo ningún cambio.',
-    DATOS_INCOMPLETOS: 'Faltan el conductor o la unidad.'
+    DATOS_INCOMPLETOS: 'Faltan el conductor o la unidad.',
+    RETORNO_EXISTENTE: 'Ya existe un retorno vinculado a esta jornada. Continúa ese registro.'
   };
   const mensajeError = e => ERRORES[e && e.message] || 'No se pudo completar la acción. No se hizo ningún cambio.';
 
@@ -122,6 +123,33 @@
     }, DURACION_AVISO_INICIO);
   }
 
+  function contextoSiguienteAlmacen() {
+    const id = registroId('almacen');
+    const a = id && T.obtenerActividad(id), v = id && T.vinculoVigenteDe(id);
+    if (!a || a.estado !== 'completado' || !v || !v.jornada || v.jornada.estado !== 'abierta') return null;
+    return { a, j: v.jornada, siguiente: T.siguienteAlmacen(v.jornada.id) };
+  }
+
+  function htmlSiguienteAlmacen(ctx) {
+    const s = ctx.siguiente;
+    let cuerpo = '<p class="jb-ayuda">No hay otra operación sugerida para esta jornada.</p>';
+    if (s && s.estado === 'sin_iniciar' && s.tipo === 'DESCARGA') cuerpo = '<p><strong>Falta registrar la descarga.</strong></p><button type="button" class="primary" data-j="siguiente-almacen" data-tipo="DESCARGA">Registrar descarga</button>';
+    if (s && s.estado === 'pendiente') cuerpo = `<p><strong>${TIPO[s.tipo]} pendiente.</strong> Continúa el registro existente para no duplicarlo.</p><a class="j-enlace" href="#jornada">Ver registro pendiente</a>`;
+    if (s && s.estado === 'opcional') cuerpo = '<p><strong>¿Hay retorno para esta jornada?</strong></p><div class="j-botones"><button type="button" class="primary" data-j="siguiente-almacen" data-tipo="RETORNO">Registrar retorno</button><button type="button" class="secondary" data-j="sin-retorno">No hay retorno</button></div>';
+    if (s && s.estado === 'no_aplica') cuerpo = '<p class="j-ok">Retorno: no aplica. No se solicitará para esta jornada.</p>';
+    if (s && s.estado === 'completado') cuerpo = '<p class="j-ok">Retorno completado.</p>';
+    return `<div class="j-confirmar" role="region" aria-label="Siguiente operación"><p><strong>Registro de ${esc(TIPO[ctx.a.tipo])} completado</strong></p>${cuerpo}<div class="j-botones"><button type="button" class="secondary" data-j="nuevo-almacen-independiente">Nuevo registro independiente</button></div></div>`;
+  }
+
+  function mostrarSiguienteAlmacen() {
+    if (!contextoSiguienteAlmacen()) return false;
+    estadoBloque.almacen = { modo: 'inicio' };
+    renderBloque('almacen');
+    const cont = $('jbAlmacen');
+    if (cont && cont.scrollIntoView) cont.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    return true;
+  }
+
   function renderBloque(m) {
     const cont = $(MOD[m].cont);
     if (!cont || !listo(m)) return;
@@ -162,6 +190,10 @@
           <div class="j-botones"><button type="button" class="primary" data-j="iniciar">Iniciar jornada</button>${n ? `<button type="button" class="secondary" data-j="vincular-abierta">Vincular a una abierta (${n})</button>` : ''}</div>`;
       }
     }
+    if (m === 'almacen' && e.modo === 'inicio') {
+      const ctx = contextoSiguienteAlmacen();
+      if (ctx) cuerpo += htmlSiguienteAlmacen(ctx);
+    }
     const aviso = e.error ? `<p class="j-error" role="alert">${esc(e.error)}</p>` : (e.aviso ? `<p class="j-ok" role="status">${esc(e.aviso)}</p>` : '');
     cont.innerHTML = `<div class="jb-caja${v && v.jornada ? ' jb-caja--vinculada' : ''}" data-modulo="${m}"><div class="jb-cab"><span class="jb-titulo">Jornada</span><span class="jb-estado">${estadoTexto}</span></div>${cuerpo}${aviso}${T.listarJornadas({ estado: 'abierta' }).length ? '<a class="j-enlace jb-gestionar" href="#jornada">Gestionar jornadas abiertas</a>' : ''}</div>`;
   }
@@ -200,7 +232,25 @@
     if (!b || !caja || !caja.closest('.jb-bloque, .cb-jornada')) return;
     const m = caja.dataset.modulo, acc = b.dataset.j, e = estadoBloque[m];
     ev.preventDefault();
-    if (acc === 'iniciar') prepararJornada(m);
+    if (m === 'almacen' && ['siguiente-almacen','sin-retorno','nuevo-almacen-independiente'].includes(acc)) {
+      const ctx = contextoSiguienteAlmacen();
+      if (!ctx) return;
+      try {
+        if (acc === 'sin-retorno') {
+          if (!ctx.siguiente || ctx.siguiente.tipo !== 'RETORNO' || ctx.siguiente.estado !== 'opcional') return;
+          T.definirRetorno(ctx.j.id, false);
+          estadoBloque[m] = { modo: 'inicio' };
+        } else {
+          if (acc === 'siguiente-almacen') {
+            const s = ctx.siguiente;
+            if (!s || s.tipo !== b.dataset.tipo || !['sin_iniciar','opcional'].includes(s.estado)) return;
+            sessionStorage.setItem(PRE, JSON.stringify({ modulo: 'almacen', jid: ctx.j.id, tipo: s.tipo, t: Date.now() }));
+          } else sessionStorage.removeItem(PRE);
+          return window.reiniciarRegistroTutrans(null, true);
+        }
+      } catch (err) { estadoBloque[m] = { modo: 'inicio', error: mensajeError(err) }; }
+    }
+    else if (acc === 'iniciar') prepararJornada(m);
     else if (acc === 'vincular-abierta' || acc === 'cambiar') estadoBloque[m] = { modo: 'elegir' };
     else if (acc === 'seleccionar') estadoBloque[m] = { modo: 'confirmar', jid: b.dataset.jid };
     else if (acc === 'cancelar') estadoBloque[m] = { modo: 'inicio' };
@@ -369,7 +419,7 @@
     const acts = T.actividadesDeJornada(j.id);
     const nComb = acts.filter(a => a.modulo === 'combustible').length, nAlm = acts.length - nComb;
     const presentes = new Set(acts.map(a => a.tipo));
-    const huecos = abierta ? ['COMBUSTIBLE', 'CARGA', 'DESCARGA', 'RETORNO'].filter(t => !presentes.has(t)) : [];
+    const huecos = abierta ? ['COMBUSTIBLE', 'CARGA', 'DESCARGA', 'RETORNO'].filter(t => !presentes.has(t) && !(t === 'RETORNO' && j.retorno_no_aplica)) : [];
     return `<article class="j-card${abierta ? '' : ' j-card--cerrada'}" data-jid="${j.id}">
       <div class="j-card-cab"><div><span class="j-codigo j-codigo--grande">${esc(j.codigo)}</span><div class="j-sub">${esc(j.conductor)} · ${esc(j.placa)} · ${abierta ? 'abierta desde' : 'cerrada'} ${esc(fmt(abierta ? j.vigente_desde : j.eventos[j.eventos.length - 1].en))}</div></div>
         <span class="j-chip j-chip--${abierta ? 'abierta' : 'cerrada'}">${abierta ? 'Abierta' : 'Cerrada'}</span></div>
@@ -381,6 +431,7 @@
         ${huecos.length ? '<li class="j-opcional">Otras actividades que puedes registrar (opcional). Aún sin iniciar: no es un incumplimiento.</li>' : ''}
         ${huecos.map(t => `<li class="j-hueco"><div><strong>${t === 'COMBUSTIBLE' ? 'Combustible' : 'Almacén · ' + TIPO[t]}</strong><div class="j-sub">Aún sin actividad</div></div>
           <button type="button" class="secondary" data-j="registrar" data-jid="${j.id}" data-tipo="${t}">Registrar</button></li>`).join('')}</ul>
+      ${abierta && j.retorno_no_aplica ? `<p class="j-sub">Retorno: no aplica. <button type="button" class="j-enlace" data-j="reactivar-retorno" data-jid="${j.id}">Habilitar retorno</button></p>` : ''}
       <div class="j-botones">${abierta ? `<button type="button" class="secondary" data-j="cerrar" data-jid="${j.id}">Cerrar jornada</button>`
                                        : ''}
         <button type="button" class="secondary j-peligro" data-j="cancelar-jornada" data-jid="${j.id}">Cancelar jornada</button></div>
@@ -430,6 +481,11 @@
     ev.preventDefault();
     P.errorAccion = '';
     try {
+      if (acc === 'reactivar-retorno') {
+        T.definirRetorno(jid, true);
+        renderBloque('almacen');
+        return afterAccion('Retorno habilitado para esta jornada.');
+      }
       if (acc === 'cerrar') {
         const j = T.obtenerJornada(jid);
         if (confirm(`¿Cerrar la jornada ${j.codigo}? Se eliminará la jornada definitivamente. Sus operaciones válidas se conservarán; los pendientes quedarán sin jornada.`)) { T.cerrarJornada(jid, { confirmadoPorConductor: true }); Object.keys(MOD).forEach(m => { estadoBloque[m] = { modo: 'inicio' }; renderBloque(m); }); if (RU()) RU().refrescar().then(renderPantalla).catch(()=>{}); return afterAccion(`Jornada ${j.codigo} cerrada y retirada.`); }
@@ -521,5 +577,5 @@
   renderBloque('almacen');
   renderBloque('combustible');
 
-  T.ui = { alMostrarPantalla, alMostrarModulo, renderBloque, renderPantalla, reconciliar, exigirJornadaAbierta };
+  T.ui = { alMostrarPantalla, alMostrarModulo, renderBloque, renderPantalla, reconciliar, exigirJornadaAbierta, mostrarSiguienteAlmacen };
 })();

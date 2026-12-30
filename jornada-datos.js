@@ -275,6 +275,7 @@
                       revocado_en: null, motivo: null, reemplazado_por: null };
       if (actual) { actual.revocado_en = ahora(); actual.motivo = 'cambio de jornada'; actual.reemplazado_por = nuevo.id; }
       s.vinculos.push(nuevo);
+      if (a.tipo === 'RETORNO' && j.retorno_no_aplica) j.retorno_no_aplica = false;
       return { sinCambios: false, vinculo: clon(nuevo), anterior: actual ? clon(actual) : null };
     });
   }
@@ -307,6 +308,35 @@
     const s = leer();
     const con = new Set(s.vinculos.filter(v => !v.revocado_en).map(v => v.actividad_id));
     return clon(s.actividades.filter(a => !con.has(a.id) && a.estado !== 'descartado' && !(a.estado === 'completado' && a.oculta_sin_jornada)).sort((a, b) => b.creada_en.localeCompare(a.creada_en)));
+  }
+
+  /* Indica que el servicio no tiene retorno, sin crear una actividad ficticia. */
+  function definirRetorno(jornadaId, aplica) {
+    return mutar(s => {
+      const j = s.jornadas.find(x => x.id === jornadaId);
+      if (!j || estadoDe(j) !== 'abierta') throw new Error('JORNADA_NO_EXISTE');
+      const vinculadas = new Set(s.vinculos.filter(v => v.jornada_id === jornadaId && !v.revocado_en).map(v => v.actividad_id));
+      if (!aplica && s.actividades.some(a => vinculadas.has(a.id) && a.tipo === 'RETORNO' && a.estado !== 'descartado')) throw new Error('RETORNO_EXISTENTE');
+      j.retorno_no_aplica = !aplica;
+      return vista(j);
+    });
+  }
+
+  // No convierte operaciones aún no iniciadas en pendientes obligatorios.
+  function siguienteAlmacen(jornadaId) {
+    const j = obtenerJornada(jornadaId);
+    if (!j || j.estado !== 'abierta') return null;
+    const acts = actividadesDeJornada(jornadaId).filter(a => a.modulo === 'almacen');
+    const estado = tipo => acts.some(a => a.tipo === tipo && a.estado === 'completado') ? 'completado'
+      : acts.some(a => a.tipo === tipo && ['en_curso','pendiente'].includes(a.estado)) ? 'pendiente' : 'sin_iniciar';
+    const carga = estado('CARGA'), descarga = estado('DESCARGA'), retorno = estado('RETORNO');
+    if (carga === 'completado' && descarga !== 'completado') return { tipo: 'DESCARGA', estado: descarga };
+    if (descarga === 'completado') {
+      if (retorno === 'pendiente') return { tipo: 'RETORNO', estado: retorno };
+      if (retorno === 'completado') return { tipo: 'RETORNO', estado: retorno };
+      return { tipo: 'RETORNO', estado: j.retorno_no_aplica ? 'no_aplica' : 'opcional' };
+    }
+    return null;
   }
 
   /* Advertencias informativas: nunca bloquean y nunca vinculan. */
@@ -382,7 +412,7 @@
     avisoLectura: () => avisoLectura,
     crearJornada, cerrarJornada, reabrirJornada, cancelarJornada, purgarHistorial, purgarJornadasVacias, listarJornadas, obtenerJornada,
     registrarActividad, obtenerActividad, actividadPorRef, marcarDescartada, reconciliar,
-    vincular, quitarVinculo, vinculoVigenteDe, historialVinculos, actividadesDeJornada, actividadesSinJornada,
+    vincular, quitarVinculo, vinculoVigenteDe, historialVinculos, actividadesDeJornada, actividadesSinJornada, definirRetorno, siguienteAlmacen,
     advertencias, coincide, lineaMensaje, resumenInicio, exportarParaMigracion, verificarIntegridad
   };
 })();

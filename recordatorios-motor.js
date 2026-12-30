@@ -63,7 +63,6 @@
     r.push({ clave: 'nombre',  grupo: 'datos', etiqueta: 'conductor',       falta: !limpio(d.nombre) });
     r.push({ clave: 'fecha',   grupo: 'datos', etiqueta: 'fecha',           falta: !limpio(d.fecha) });
     if (tipo === 'RETORNO') r.push({ clave: 'cliente', grupo: 'datos', etiqueta: 'comisionista', falta: !limpio(d.cliente) });
-    if (tipo === 'CARGA')   r.push({ clave: 'km',      grupo: 'datos', etiqueta: 'kilometraje',  falta: !/^\d{1,8}$/.test(limpio(d.km)) });
     r.push({ clave: 'origen',  grupo: 'datos', etiqueta: 'inicio de ruta',  falta: !limpio(d.origen) });
     r.push({ clave: 'destino', grupo: 'datos', etiqueta: 'destino de ruta', falta: !limpio(d.destino) });
     if (camion) r.push({ clave: 'camion', grupo: 'datos', etiqueta: 'placa de camión', falta: !limpio(d.camion) });
