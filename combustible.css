@@ -43,6 +43,10 @@ textarea:focus{outline:2px solid #8ed9ca;border-color:#8ed9ca}
 .cb-foto-acciones{display:flex;flex-wrap:wrap;gap:8px}
 .cb-foto-acciones button{flex:1 1 130px;min-height:44px;font-size:13px}
 .cb-foto-acciones .cb-peligro{color:#a02121;border-color:#e2b1b1;background:#fff}
+.cb-confirmar-foto{border:1px solid #e2b1b1;border-radius:10px;padding:10px;background:#fff7f6}
+.cb-confirmar-foto p{margin:0 0 8px;color:#7a1f1f;font-size:13px}
+.cb-foto-aviso{font-size:13px;color:#0a5c49;margin:8px 0 0}
+.cb-confirmar-foto[hidden],.cb-foto-aviso[hidden]{display:none}
 .cb-camara[hidden],.cb-panel[hidden],.cb-aviso[hidden],.cb-alerta[hidden],.cb-errores[hidden]{display:none}
 .cb-camara{margin:10px 0 0}
 #cbCamaraVideo{width:100%;max-height:62vh;background:#111;border-radius:10px;display:block}

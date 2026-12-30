@@ -107,6 +107,7 @@
       <p class="small">${f.ayuda}</p>
       <div class="cb-camara-slot"></div>
       <div class="cb-galeria" data-galeria></div>
+      <p class="cb-foto-aviso" data-foto-aviso role="status" hidden></p>
       <button type="button" class="secondary cb-btn-foto" data-tomar="${f.id}">📷 Tomar fotografía</button>
     </div>`;
   }
@@ -337,16 +338,26 @@
           <button type="button" class="secondary" data-repetir="${id}" data-indice="${i}" aria-label="Repetir ${escapar(nombre)}">🔁 Repetir fotografía</button>
           <button type="button" class="secondary cb-peligro" data-eliminar-foto="${id}" data-indice="${i}" aria-label="Eliminar ${escapar(nombre)}">Eliminar foto</button>
         </div>
+        <div class="cb-confirmar-foto" data-confirmacion-foto hidden>
+          <p>¿Eliminar esta foto? Las demás se conservarán.</p>
+          <div class="cb-foto-acciones">
+            <button type="button" class="secondary cb-peligro" data-confirmar-eliminar="${id}" data-indice="${i}">Sí, eliminar foto</button>
+            <button type="button" class="secondary" data-cancelar-eliminar>Cancelar</button>
+          </div>
+        </div>
       </div>`;
     }).join('');
     bloque.classList.toggle('cb-foto--lista', lista.length > 0);
     bloque.classList.remove('cb-foto--falta');
     bloque.querySelector('[data-estado]').textContent = lista.length ? (id === 'tanques' ? `${lista.length} ${lista.length === 1 ? 'foto' : 'fotos'} ✓` : 'Lista ✓') : 'Opcional';
+    const aviso = bloque.querySelector('[data-foto-aviso]');
+    aviso.hidden = true;
+    aviso.textContent = '';
     const btn = bloque.querySelector('[data-tomar]');
     btn.hidden = id !== 'tanques' && lista.length > 0;
     btn.textContent = lista.length ? '＋ Agregar otra foto' : '📷 Tomar fotografía';
   }
-  function actualizarFotos(id, lista) {
+  function actualizarFotos(id, lista, guardarEnPendiente = false) {
     estado.fotos[id] = id === 'tanques' ? (lista.length ? lista : null) : (lista[0] || null);
     estado.versiones[id]++;
     estado.sucio = true;
@@ -354,15 +365,18 @@
     mostrarErrores([]);
     // Guardar cada cambio de evidencia aunque el usuario edite otro campo inmediatamente.
     clearTimeout(temporizadorAuto);
-    return guardarActual(true);
+    return guardarActual(true, guardarEnPendiente ? id : null);
   }
   async function eliminarFoto(id, indice) {
     const lista = fotosDe(estado.fotos, id);
-    if (!lista[indice]) return;
-    if (!confirm('¿Eliminar esta fotografía? Las demás imágenes se conservarán.')) return;
-    await cerrarCamara();
-    await actualizarFotos(id, lista.filter((_, i) => i !== indice));
-    toast('Fotografía eliminada.');
+    if (!Number.isInteger(indice) || !lista[indice]) return;
+    const registro = $('cbRegistroId').value;
+    cerrarCamara(); // invalida inmediatamente cualquier captura en curso
+    const guardada = await actualizarFotos(id, lista.filter((_, i) => i !== indice), true);
+    if ($('cbRegistroId').value !== registro) return;
+    const aviso = RAIZ.querySelector(`[data-foto="${id}"] [data-foto-aviso]`);
+    aviso.textContent = guardada ? 'Fotografía eliminada.' : 'Fotografía eliminada del formulario. No se pudo guardar el cambio localmente.';
+    aviso.hidden = false;
   }
   const mostrarTodasLasFotos = () => FOTOS.forEach(f => mostrarFoto(f.id));
 
@@ -423,13 +437,28 @@
     clearTimeout(temporizadorAuto);
     temporizadorAuto = setTimeout(() => guardarActual(conFotos), conFotos ? 0 : 350);
   }
-  async function guardarActual(conFotos) {
-    if (!db || cancelando || (!conFotos && !estado.editandoId && !hayContenido())) return;
+  async function guardarActual(conFotos, evidenciaPendiente = null) {
+    if (!db || cancelando || (!conFotos && !estado.editandoId && !hayContenido())) return false;
     try {
       const actual = { id: ID_ACTUAL, data: leerDatos(), editandoId: estado.editandoId, sucio: estado.sucio, actualizado: Date.now() };
       const fotos = { id: ID_ACTUAL_FOTOS, fotos: { ...estado.fotos } };
-      await transaccion('readwrite', store => { store.put(actual); if (conFotos) store.put(fotos); });
-    } catch (e) { avisoDb('No se pudo guardar el respaldo automático (¿sin espacio en el celular?). Guarda el registro como pendiente o complétalo cuanto antes.'); }
+      await transaccion('readwrite', store => {
+        store.put(actual);
+        if (conFotos) store.put(fotos);
+        // Una eliminación explícita también se guarda en el pendiente editado.
+        // No se alteran otros datos, otras categorías ni registros ya completados.
+        if (evidenciaPendiente && actual.editandoId) {
+          const peticion = store.get(actual.editandoId);
+          peticion.onsuccess = () => {
+            const pendiente = peticion.result;
+            if (!pendiente || pendiente.estado !== 'pendiente') return;
+            if (pendiente.data?.registroId && pendiente.data.registroId !== actual.data.registroId) return;
+            store.put({ ...pendiente, fotos: { ...pendiente.fotos, [evidenciaPendiente]: fotos.fotos[evidenciaPendiente] }, actualizado: Date.now() });
+          };
+        }
+      });
+      return true;
+    } catch (e) { avisoDb('No se pudo guardar el respaldo automático (¿sin espacio en el celular?). Guarda el registro como pendiente o complétalo cuanto antes.'); return false; }
   }
   async function borrarActual() {
     clearTimeout(temporizadorAuto);
@@ -707,9 +736,20 @@
     $('cbCerrarCamara').addEventListener('click', cerrarCamara);
     form.addEventListener('click', e => {
       const tomar = e.target.closest('[data-tomar]'), repetir = e.target.closest('[data-repetir]'), eliminar = e.target.closest('[data-eliminar-foto]');
-      if (tomar) abrirCamara(tomar.dataset.tomar);
+      const confirmar = e.target.closest('[data-confirmar-eliminar]'), cancelar = e.target.closest('[data-cancelar-eliminar]');
+      if (confirmar) {
+        e.preventDefault();
+        eliminarFoto(confirmar.dataset.confirmarEliminar, Number(confirmar.dataset.indice));
+      } else if (cancelar) {
+        e.preventDefault();
+        cancelar.closest('[data-confirmacion-foto]').hidden = true;
+      } else if (eliminar) {
+        e.preventDefault();
+        RAIZ.querySelectorAll('[data-confirmacion-foto]').forEach(p => p.hidden = true);
+        const panel = eliminar.closest('.cb-foto-item').querySelector('[data-confirmacion-foto]');
+        panel.hidden = false;
+      } else if (tomar) abrirCamara(tomar.dataset.tomar);
       else if (repetir) abrirCamara(repetir.dataset.repetir, Number(repetir.dataset.indice));
-      else if (eliminar) eliminarFoto(eliminar.dataset.eliminarFoto, Number(eliminar.dataset.indice));
     });
     $('cbPendientes').addEventListener('click', e => {
       const c = e.target.closest('[data-continuar]'), b = e.target.closest('[data-borrar]');
