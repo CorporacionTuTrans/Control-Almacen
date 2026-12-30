@@ -105,6 +105,22 @@
 
   /* ================================================================== bloque dentro de cada formulario */
   const estadoBloque = { almacen: { modo: 'inicio' }, combustible: { modo: 'inicio' } };
+  const DURACION_AVISO_INICIO = 4000;
+
+  // El aviso es solo visual: caduca sin cancelar la preparación ni alterar vínculos.
+  function prepararJornada(m) {
+    const r = MOD[m].leer().resumen;
+    const paso = { modo: 'crear', avisoHasta: 0 };
+    estadoBloque[m] = paso;
+    if (r.conductor && r.placa) return;
+    paso.avisoHasta = Date.now() + DURACION_AVISO_INICIO;
+    setTimeout(() => {
+      if (estadoBloque[m] !== paso) return; // otro paso o registro: no tocarlo
+      paso.avisoHasta = 0;
+      const datos = MOD[m].leer().resumen;
+      if (!datos.conductor || !datos.placa) renderBloque(m);
+    }, DURACION_AVISO_INICIO);
+  }
 
   function renderBloque(m) {
     const cont = $(MOD[m].cont);
@@ -115,6 +131,7 @@
     const v = T.vinculoVigenteDe(id);
     const etiqueta = m === 'almacen' ? 'esta operación de almacén' : 'este abastecimiento';
     let cuerpo = '';
+    let estadoTexto = v && v.jornada ? (v.jornada.estado === 'abierta' ? 'Jornada activa' : 'Vinculado') : 'Sin jornada';
 
     if (v && v.jornada) {
       const j = v.jornada, abierta = j.estado === 'abierta';
@@ -132,8 +149,10 @@
       else if (e.modo === 'crear') {
         const r = f.resumen, completo = r.conductor && r.placa;
         const dup = completo ? T.listarJornadas({ estado: 'abierta' }).find(j => T.coincide(r, j)) : null;
+        if (!completo) estadoTexto = 'Sin jornada · faltan datos';
+        else e.avisoHasta = 0; // no volver a mostrar el aviso al editar los datos
         cuerpo = !completo
-          ? `<div class="j-confirmar"><p>Para iniciar una jornada desde aquí, primero elige el conductor y la unidad en este formulario.</p><div class="j-botones"><button type="button" class="secondary" data-j="cancelar">Entendido</button></div></div>`
+          ? `${e.avisoHasta > Date.now() ? '<p class="j-aviso" role="status">Selecciona el conductor y la unidad para iniciar la jornada.</p>' : ''}${n ? `<div class="j-botones"><button type="button" class="secondary" data-j="vincular-abierta">Vincular a una abierta (${n})</button></div>` : ''}`
           : `<div class="j-confirmar"><p><strong>Se creará una jornada nueva</strong> para ${esc(r.conductor)} · ${esc(r.placa)}, y ${esc(etiqueta)} se vinculará a ella.</p>
              ${dup ? `<p class="j-adv-uno">Ya hay una jornada abierta con estos datos: <strong>${esc(dup.codigo)}</strong>.</p>` : ''}
              <div class="j-botones">${dup ? `<button type="button" class="primary" data-j="seleccionar" data-jid="${dup.id}">Usar ${esc(dup.codigo)}</button><button type="button" class="secondary" data-j="crear-confirmar">Crear otra de todos modos</button>`
@@ -144,7 +163,7 @@
       }
     }
     const aviso = e.error ? `<p class="j-error" role="alert">${esc(e.error)}</p>` : (e.aviso ? `<p class="j-ok" role="status">${esc(e.aviso)}</p>` : '');
-    cont.innerHTML = `<div class="jb-caja${v && v.jornada ? ' jb-caja--vinculada' : ''}" data-modulo="${m}"><div class="jb-cab"><span class="jb-titulo">Jornada</span><span class="jb-estado">${v && v.jornada ? 'Vinculado' : 'Sin jornada'}</span></div>${cuerpo}${aviso}${T.listarJornadas({ estado: 'abierta' }).length ? '<a class="j-enlace jb-gestionar" href="#jornada">Gestionar jornadas abiertas</a>' : ''}</div>`;
+    cont.innerHTML = `<div class="jb-caja${v && v.jornada ? ' jb-caja--vinculada' : ''}" data-modulo="${m}"><div class="jb-cab"><span class="jb-titulo">Jornada</span><span class="jb-estado">${estadoTexto}</span></div>${cuerpo}${aviso}${T.listarJornadas({ estado: 'abierta' }).length ? '<a class="j-enlace jb-gestionar" href="#jornada">Gestionar jornadas abiertas</a>' : ''}</div>`;
   }
 
   /* Consulta el almacenamiento vigente al ejecutar la acción, no solo el estado visual. */
@@ -167,10 +186,9 @@
     try {
       const f = MOD[m].leer(), id = registroId(m);
       T.registrarActividad({ id, modulo: m, ref_local: f.ref, estado: f.ref ? 'pendiente' : 'en_curso', ...f.resumen });
-      const r = T.vincular(id, jid, { confirmadoPorConductor: true });
+      T.vincular(id, jid, { confirmadoPorConductor: true });
       persistir(m);
-      const j = T.obtenerJornada(jid);
-      estadoBloque[m] = { modo: 'inicio', aviso: r.sinCambios ? `Ya estaba vinculado a ${j.codigo}.` : `Vinculado a la jornada ${j.codigo}.` };
+      estadoBloque[m] = { modo: 'inicio' };
     } catch (err) { estadoBloque[m] = { modo: e.modo === 'confirmar' ? 'inicio' : e.modo, error: mensajeError(err) }; }
     try { T.purgarJornadasVacias(); } catch(e) { /* se conserva el aviso */ }
     renderBloque(m);
@@ -182,7 +200,7 @@
     if (!b || !caja || !caja.closest('.jb-bloque, .cb-jornada')) return;
     const m = caja.dataset.modulo, acc = b.dataset.j, e = estadoBloque[m];
     ev.preventDefault();
-    if (acc === 'iniciar') estadoBloque[m] = { modo: 'crear' };
+    if (acc === 'iniciar') prepararJornada(m);
     else if (acc === 'vincular-abierta' || acc === 'cambiar') estadoBloque[m] = { modo: 'elegir' };
     else if (acc === 'seleccionar') estadoBloque[m] = { modo: 'confirmar', jid: b.dataset.jid };
     else if (acc === 'cancelar') estadoBloque[m] = { modo: 'inicio' };
