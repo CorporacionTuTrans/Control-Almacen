@@ -111,12 +111,13 @@
     return c;
   }
 
-  function crearJornada({ conductor, unidad_tipo, placa }) {
+  function crearJornada({ conductor, unidad_tipo, placa, acoplado }) {
     if (!limpio(conductor) || !limpio(placa)) throw new Error('DATOS_INCOMPLETOS');
     return vista(mutar(s => {
       const j = {
         id: uuid(), codigo: codigoNuevo(new Set(s.jornadas.map(x => x.codigo))),
         conductor: limpio(conductor), unidad_tipo: unidad_tipo === 'CAMION' ? 'CAMION' : 'TRACTO', placa: limpio(placa).toUpperCase(),
+        acoplado: unidad_tipo === 'CAMION' ? '' : limpio(acoplado).toUpperCase(),
         creada_en: ahora(), dispositivo_id: s.dispositivo_id,
         eventos: [{ id: uuid(), tipo: 'abierta', en: ahora(), motivo: null }]
       };
@@ -168,8 +169,10 @@
 
   /* Crea o actualiza el resumen de una actividad. NUNCA elimina. No degrada "completado" salvo forzar. */
   function registrarActividad(d, { forzar = false } = {}) {
-    const modulo = d.modulo === 'combustible' ? 'combustible' : 'almacen';
-    return clon(mutar(s => {
+    return clon(mutar(s => registrarEn(s, d, forzar)));
+  }
+  function registrarEn(s, d, forzar = false) {
+      const modulo = d.modulo === 'combustible' ? 'combustible' : 'almacen';
       let a = (d.id && s.actividades.find(x => x.id === d.id)) ||
               (d.ref_local && s.actividades.find(x => x.modulo === modulo && x.ref_local === d.ref_local)) || null;
       const estado = ESTADOS.includes(d.estado) ? d.estado : 'en_curso';
@@ -180,7 +183,7 @@
         s.actividades.push(a);
       }
       if (d.ref_local && !a.ref_local) a.ref_local = d.ref_local;
-      ['tipo', 'conductor', 'unidad_tipo', 'placa', 'fecha', 'hora', 'detalle'].forEach(k => { if (d[k] !== undefined) a[k] = limpio(d[k]); });
+      ['tipo', 'conductor', 'unidad_tipo', 'placa', 'acoplado', 'fecha', 'hora', 'detalle'].forEach(k => { if (d[k] !== undefined) a[k] = limpio(d[k]); });
       if (Array.isArray(d.faltan)) a.faltan = d.faltan.slice(0, 12).map(limpio);
       if (a.estado !== estado && !(a.estado === 'completado' && estado !== 'completado' && !forzar)) {
         a.estado = estado;
@@ -189,7 +192,6 @@
       }
       a.actualizada_en = ahora();
       return a;
-    }));
   }
   const obtenerActividad = id => clon(leer().actividades.find(x => x.id === id) || null);
   const actividadPorRef = (modulo, ref) => clon(leer().actividades.find(x => x.modulo === modulo && x.ref_local === ref) || null);
@@ -257,25 +259,79 @@
   /* ------------------------------------------------------------------ vínculos */
   const vigenteDeVinculo = (s, aid) => s.vinculos.find(v => v.actividad_id === aid && !v.revocado_en) || null;
 
-  function vincular(actividadId, jornadaId, { confirmadoPorConductor = false, origen = 'conductor' } = {}) {
+  // Solo se comparan datos realmente seleccionados; el tipo TRACTO por defecto
+  // de un formulario vacío no representa una unidad elegida.
+  function diferencias(r, j) {
+    const d = [];
+    if (norm(r.conductor) && norm(r.conductor) !== norm(j.conductor)) d.push('conductor');
+    if (norm(r.placa) && norm(r.placa) !== norm(j.placa)) d.push('placa');
+    if ((norm(r.placa) || norm(r.acoplado) || r.unidad_tipo === 'CAMION') && norm(r.unidad_tipo) && norm(r.unidad_tipo) !== norm(j.unidad_tipo)) d.push('tipo de vehículo');
+    if (norm(r.acoplado) && j.unidad_tipo === 'CAMION') d.push('acoplado');
+    else if (norm(r.acoplado) && norm(j.acoplado) && norm(r.acoplado) !== norm(j.acoplado)) d.push('acoplado');
+    return d;
+  }
+  function pendienteEn(s, jid, tipo, excluir) {
+    return s.actividades.find(a => a.id !== excluir && a.tipo === tipo &&
+      ['pendiente','en_curso'].includes(a.estado) &&
+      vigenteDeVinculo(s, a.id)?.jornada_id === jid) || null;
+  }
+  function pendienteDeJornada(jid, tipo, excluir) { return clon(pendienteEn(leer(), jid, tipo, excluir)); }
+  function comprobar(s, j, r, id, existente) {
+    if (diferencias(r,j).length) throw new Error('DATOS_DISTINTOS');
+    if (r.tipo === 'RETORNO' && j.retorno_no_aplica) throw new Error('RETORNO_NO_APLICA');
+    const mismo = existente && vigenteDeVinculo(s, existente.id)?.jornada_id === j.id && existente.tipo === r.tipo &&
+      ['pendiente','en_curso'].includes(existente.estado);
+    if (!mismo && r.estado !== 'completado' && pendienteEn(s,j.id,r.tipo,id)) throw new Error('OPERACION_PENDIENTE');
+  }
+  function validarRegistro(jid, r, id) {
+    const s = leer(), j = s.jornadas.find(x => x.id === jid);
+    if (!j || estadoDe(j) !== 'abierta') throw new Error('JORNADA_CERRADA');
+    if (!norm(r.conductor) || !norm(r.placa)) throw new Error('DATOS_INCOMPLETOS');
+    comprobar(s, j, r, id, s.actividades.find(x => x.id === id));
+    return true;
+  }
+  // Captura la primera placa de acoplado confirmada sin reemplazar la existente.
+  function conservarAcoplado(j, r) {
+    if (j.unidad_tipo === 'TRACTO' && !norm(j.acoplado) && norm(r.acoplado)) j.acoplado = limpio(r.acoplado).toUpperCase();
+  }
+  function registrarDatosVinculados(jid, r, id) {
+    return mutar(s => {
+      const j = s.jornadas.find(x => x.id === jid);
+      if (!j || estadoDe(j) !== 'abierta' || vigenteDeVinculo(s,id)?.jornada_id !== jid) throw new Error('JORNADA_CERRADA');
+      comprobar(s,j,r,id,s.actividades.find(x=>x.id===id));
+      conservarAcoplado(j,r);
+      return vista(j);
+    });
+  }
+
+  function vincular(actividadId, jornadaId, { confirmadoPorConductor = false, origen = 'conductor', datosFormulario = null } = {}) {
     if (confirmadoPorConductor !== true) throw new Error('FALTA_CONFIRMACION');
     return mutar(s => {
-      const a = s.actividades.find(x => x.id === actividadId);
+      let a = s.actividades.find(x => x.id === actividadId);
       const j = s.jornadas.find(x => x.id === jornadaId);
-      if (!a) throw new Error('ACTIVIDAD_NO_EXISTE');
+      if (!a && !datosFormulario) throw new Error('ACTIVIDAD_NO_EXISTE');
       if (!j) throw new Error('JORNADA_NO_EXISTE');
       if (estadoDe(j) !== 'abierta') throw new Error('JORNADA_CERRADA');
+      const r = datosFormulario || a;
+      if (!norm(r.conductor) || !norm(r.placa)) throw new Error('DATOS_INCOMPLETOS');
+      comprobar(s,j,r,actividadId,a);
       const actual = vigenteDeVinculo(s, actividadId);
-      if (actual && actual.jornada_id === jornadaId) return { sinCambios: true, vinculo: clon(actual) };
+      if (actual && actual.jornada_id === jornadaId) {
+        if (datosFormulario) registrarEn(s, {...datosFormulario,id:actividadId});
+        conservarAcoplado(j,r);
+        return { sinCambios: true, vinculo: clon(actual) };
+      }
       if (actual) {
         const jo = s.jornadas.find(x => x.id === actual.jornada_id);
         if (jo && estadoDe(jo) !== 'abierta') throw new Error('JORNADA_ORIGEN_CERRADA');
       }
+      if (datosFormulario) a = registrarEn(s, {...datosFormulario,id:actividadId});
+      if (a.id !== actividadId) throw new Error('ACTIVIDAD_NO_EXISTE');
+      conservarAcoplado(j,r);
       const nuevo = { id: uuid(), actividad_id: actividadId, jornada_id: jornadaId, creado_en: ahora(), origen, confirmado: true,
                       revocado_en: null, motivo: null, reemplazado_por: null };
       if (actual) { actual.revocado_en = ahora(); actual.motivo = 'cambio de jornada'; actual.reemplazado_por = nuevo.id; }
       s.vinculos.push(nuevo);
-      if (a.tipo === 'RETORNO' && j.retorno_no_aplica) j.retorno_no_aplica = false;
       return { sinCambios: false, vinculo: clon(nuevo), anterior: actual ? clon(actual) : null };
     });
   }
@@ -327,8 +383,8 @@
     const j = obtenerJornada(jornadaId);
     if (!j || j.estado !== 'abierta') return null;
     const acts = actividadesDeJornada(jornadaId).filter(a => a.modulo === 'almacen');
-    const estado = tipo => acts.some(a => a.tipo === tipo && a.estado === 'completado') ? 'completado'
-      : acts.some(a => a.tipo === tipo && ['en_curso','pendiente'].includes(a.estado)) ? 'pendiente' : 'sin_iniciar';
+    const estado = tipo => acts.some(a => a.tipo === tipo && ['en_curso','pendiente'].includes(a.estado)) ? 'pendiente'
+      : acts.some(a => a.tipo === tipo && a.estado === 'completado') ? 'completado' : 'sin_iniciar';
     const carga = estado('CARGA'), descarga = estado('DESCARGA'), retorno = estado('RETORNO');
     if (carga === 'completado' && descarga !== 'completado') return { tipo: 'DESCARGA', estado: descarga };
     if (descarga === 'completado') {
@@ -339,16 +395,18 @@
     return null;
   }
 
-  /* Advertencias informativas: nunca bloquean y nunca vinculan. */
+  /* Las diferencias de identidad se muestran y bloquean la vinculación. */
   function advertencias(resumen, jornada) {
     const r = [];
     if (resumen && norm(resumen.conductor) && norm(resumen.conductor) !== norm(jornada.conductor)) r.push({ tipo: 'conductor', texto: `El conductor (${resumen.conductor}) es distinto al de la jornada (${jornada.conductor}).` });
     if (resumen && norm(resumen.placa) && norm(resumen.placa) !== norm(jornada.placa)) r.push({ tipo: 'placa', texto: `La unidad (${String(resumen.placa).toUpperCase()}) es distinta a la de la jornada (${jornada.placa}).` });
+    if (resumen && diferencias(resumen,jornada).includes('tipo de vehículo')) r.push({tipo:'unidad_tipo',texto:'El tipo de vehículo no coincide con la jornada.'});
+    if (resumen && diferencias(resumen,jornada).includes('acoplado')) r.push({tipo:'acoplado',texto:'La placa del acoplado no corresponde a la jornada.'});
     if (jornada.aviso_24h) r.push({ tipo: 'antigua', texto: 'Esta jornada lleva más de 24 horas abierta. Es solo un aviso: si ya terminó, puedes cerrarla.' });
     return r;
   }
   const coincide = (resumen, jornada) => !!resumen && !!norm(resumen.conductor) && !!norm(resumen.placa) &&
-    norm(resumen.conductor) === norm(jornada.conductor) && norm(resumen.placa) === norm(jornada.placa);
+    norm(resumen.conductor) === norm(jornada.conductor) && norm(resumen.placa) === norm(jornada.placa) && !diferencias(resumen,jornada).length;
 
   /* Línea opcional del mensaje de WhatsApp: solo con vínculo confirmado y vigente. */
   function lineaMensaje(registroId) {
@@ -413,6 +471,6 @@
     crearJornada, cerrarJornada, reabrirJornada, cancelarJornada, purgarHistorial, purgarJornadasVacias, listarJornadas, obtenerJornada,
     registrarActividad, obtenerActividad, actividadPorRef, marcarDescartada, reconciliar,
     vincular, quitarVinculo, vinculoVigenteDe, historialVinculos, actividadesDeJornada, actividadesSinJornada, definirRetorno, siguienteAlmacen,
-    advertencias, coincide, lineaMensaje, resumenInicio, exportarParaMigracion, verificarIntegridad
+    advertencias, diferencias, pendienteDeJornada, validarRegistro, registrarDatosVinculados, coincide, lineaMensaje, resumenInicio, exportarParaMigracion, verificarIntegridad
   };
 })();

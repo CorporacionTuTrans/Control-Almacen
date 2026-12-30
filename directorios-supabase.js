@@ -13,12 +13,14 @@ async function refresh(){
  const selected=document.getElementById(id).value;
  const sel=document.getElementById(id);sel.innerHTML='<option value="">Seleccionar placa</option>';
  vehiculos.filter(r=>r.tipo===tipo).forEach(r=>{const o=document.createElement('option');o.value=r.placa;o.textContent=r.placa;sel.add(o)});
- if([...sel.options].some(o=>o.value===selected))sel.value=selected;
+ if(selected && ![...sel.options].some(o=>o.value===selected)){const o=document.createElement('option');o.value=selected;o.textContent=selected;sel.add(o)}
+ if(selected)sel.value=selected;
  }
  const tipoSel=document.getElementById('unidadAsignada'),current=tipoSel.value;
  tipoSel.innerHTML='<option value="">Seleccionar unidad</option>';
  vehiculos.filter(r=>r.tipo!=='ACOPLADO').forEach(r=>{const o=document.createElement('option');o.value=r.tipo+'|'+r.placa;o.textContent=r.placa+' · '+(r.tipo==='CAMION'?'Camión':'Tracto');tipoSel.add(o)});
- if([...tipoSel.options].some(o=>o.value===current))tipoSel.value=current;
+ if(current && ![...tipoSel.options].some(o=>o.value===current)){const [tipo,placa]=current.split('|');const o=document.createElement('option');o.value=current;o.textContent=(placa||current)+' · '+(tipo==='CAMION'?'Camión':'Tracto');tipoSel.add(o)}
+ if(current)tipoSel.value=current;
  document.getElementById('estadoDirectorio').textContent='Directorios actualizados.';
  }catch(e){console.error(e);document.getElementById('estadoDirectorio').textContent='Sin conexión: comprueba internet para actualizar los datos.'}
 }

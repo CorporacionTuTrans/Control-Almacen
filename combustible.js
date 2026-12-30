@@ -629,6 +629,7 @@
     await borrarActual();
     await refrescarPendientes();
     mostrarSeccion('form');
+    window.tutransJornada?.ui?.alMostrarModulo('combustible');
   }
 
   /* ---------------------------------------------------------------- finalizar */
@@ -784,6 +785,7 @@
     await refrescarPendientes();
     window.tutransCombustibleListo = true;
     emitir('abierto', { refId: estado.editandoId, registroId: $('cbRegistroId').value });
+    if (location.hash === '#combustible') window.tutransJornada?.ui?.alMostrarModulo('combustible');
   }
 
   /* Resumen de registros guardados, SIN fotografías, para el índice de actividades. null si no hay IndexedDB. */
@@ -819,6 +821,7 @@
     /* Solo lectura: nombres de lo que falta según la validación de este formulario (para comprobar paridad con el motor). */
     faltantesDe: (d, fotos) => faltantes(d || {}, fotos || {}).map(x => x.falta),
     alMostrar() { sincronizarListas(); refrescarPendientes(); },
+    mostrarFormularioParaVinculo() { if (!hayContenido() && !estado.editandoId) mostrarSeccion('form'); },
     cerrarCamara,
     /* Solo lectura, para pruebas y soporte. */
     diagnostico() {
