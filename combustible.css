@@ -36,7 +36,13 @@ textarea:focus{outline:2px solid #8ed9ca;border-color:#8ed9ca}
 .cb-foto .small{margin:4px 0 10px}
 .cb-btn-foto{width:100%;min-height:46px;margin-top:10px}
 .cb-vista{display:block;width:100%;max-height:240px}
-.cb-vista[hidden]{display:none}
+.cb-vista[hidden],.cb-btn-foto[hidden]{display:none}
+.cb-galeria{display:grid;gap:12px}
+.cb-foto-item{display:grid;gap:6px;min-width:0}
+.cb-foto-item+.cb-foto-item{border-top:1px solid #cfd9e3;padding-top:12px}
+.cb-foto-acciones{display:flex;flex-wrap:wrap;gap:8px}
+.cb-foto-acciones button{flex:1 1 130px;min-height:44px;font-size:13px}
+.cb-foto-acciones .cb-peligro{color:#a02121;border-color:#e2b1b1;background:#fff}
 .cb-camara[hidden],.cb-panel[hidden],.cb-aviso[hidden],.cb-alerta[hidden],.cb-errores[hidden]{display:none}
 .cb-camara{margin:10px 0 0}
 #cbCamaraVideo{width:100%;max-height:62vh;background:#111;border-radius:10px;display:block}

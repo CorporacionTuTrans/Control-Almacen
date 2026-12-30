@@ -29,8 +29,22 @@
   const FOTOS = [
     { id: 'km', titulo: 'Foto del tablero con el kilometraje', ayuda: 'Que se vea claramente el número del kilometraje.', error: 'Falta la foto del tablero con el kilometraje.', falta: 'foto del tablero' },
     { id: 'factura', titulo: 'Foto de la factura', ayuda: 'Que se lean el monto y la cantidad de combustible.', error: 'Falta la foto de la factura.', falta: 'foto de la factura' },
-    { id: 'tanques', titulo: 'Foto de los tanques abastecidos', ayuda: 'Que se vean los tanques que se llenaron.', error: 'Falta la foto de los tanques abastecidos.', falta: 'foto de los tanques' }
+    { id: 'tanques', titulo: 'Fotos de los tanques abastecidos', ayuda: 'Toma una o varias fotografías donde se vean los tanques que se llenaron.', error: 'Falta la foto de los tanques abastecidos.', falta: 'foto de los tanques' }
   ];
+
+  // Compatibilidad: los registros anteriores guardaban una sola imagen de tanques (Blob).
+  const fotosDe = (fotos, id) => {
+    const valor = fotos?.[id];
+    return Array.isArray(valor) ? valor.filter(Boolean) : (valor ? [valor] : []);
+  };
+  const tieneFoto = (fotos, id) => fotosDe(fotos, id).length > 0;
+  const totalFotos = fotos => FOTOS.reduce((n, f) => n + fotosDe(fotos, f.id).length, 0);
+  function prepararArchivos(fotos, stamp) {
+    return FOTOS.flatMap(f => fotosDe(fotos, f.id).map((blob, i) => ({
+      archivo: new File([blob], `tutrans-combustible-${f.id}${f.id === 'tanques' ? '-' + (i + 1) : ''}-${stamp}.jpg`, { type: 'image/jpeg' }),
+      etiqueta: f.id === 'tanques' ? `foto de los tanques ${i + 1}` : f.falta
+    })));
+  }
 
   const $ = id => document.getElementById(id);
   const pad = n => String(n).padStart(2, '0');
@@ -52,7 +66,7 @@
     sucio: false,
     ultimoCompletadoId: null
   };
-  let flujo = null, destinoCamara = null, tokenCamara = 0, temporizadorAuto = null, temporizadorToast = null;
+  let flujo = null, destinoCamara = null, indiceCamara = null, tokenCamara = 0, temporizadorAuto = null, temporizadorToast = null;
   let urlsFallback = [];
   let cancelando = false;
 
@@ -92,7 +106,7 @@
       <div class="cb-foto-cab"><span class="cb-foto-titulo">${f.titulo} *</span><span class="cb-foto-estado" data-estado>Falta</span></div>
       <p class="small">${f.ayuda}</p>
       <div class="cb-camara-slot"></div>
-      <img class="photo-preview cb-vista" hidden alt="Vista previa: ${f.titulo.toLowerCase()}">
+      <div class="cb-galeria" data-galeria></div>
       <button type="button" class="secondary cb-btn-foto" data-tomar="${f.id}">📷 Tomar fotografía</button>
     </div>`;
   }
@@ -124,7 +138,7 @@
           <div class="field"><label for="cbCantidad">Cantidad de combustible abastecido *</label><div class="time-row"><input id="cbCantidad" type="number" min="0.01" max="5000" step="0.01" inputmode="decimal" required placeholder="Ej. 45.5"><select id="cbMedida" class="cb-medida" aria-label="Unidad de medida"><option value="galones">Galones</option><option value="litros">Litros</option></select></div></div>
           <div class="field"><label for="cbObs">Observaciones</label><textarea id="cbObs" rows="3" maxlength="300" placeholder="Opcional"></textarea></div>
 
-          <div class="section">Fotografías obligatorias (3)</div>
+          <div class="section">Fotografías obligatorias (mínimo 3)</div>
           <p class="small">Se toman con la cámara de esta página, sin salir del formulario. No se pueden subir desde la galería.</p>
           ${FOTOS.map(bloqueFoto).join('')}
           <div class="km-box cb-camara" id="cbCamaraPanel" hidden>
@@ -146,11 +160,11 @@
 
       <section class="panel cb-panel" id="cbFallback" hidden aria-labelledby="cbFallbackTitulo">
         <h2 id="cbFallbackTitulo">Falta un paso para completar</h2>
-        <p class="hint">Este navegador no permite compartir el texto y las 3 fotos juntos. El registro todavía <strong>no está completado</strong>.</p>
+        <p class="hint">Este navegador no permite compartir el texto y todas las fotos juntos. El registro todavía <strong>no está completado</strong>.</p>
         <ol class="cb-pasos">
           <li>Abre WhatsApp con el texto. <button type="button" class="secondary" id="cbFbWhatsapp">Abrir WhatsApp</button></li>
-          <li>Guarda y envía las 3 fotos al mismo grupo. <div class="cb-descargas" id="cbFbDescargas"></div></li>
-          <li>Cuando todo esté enviado, márcalo. <button type="button" class="primary" id="cbFbListo">Ya envié el texto y las 3 fotos</button></li>
+          <li>Guarda y envía todas las fotos al mismo grupo. <div class="cb-descargas" id="cbFbDescargas"></div></li>
+          <li>Cuando todo esté enviado, márcalo. <button type="button" class="primary" id="cbFbListo">Ya envié el texto y todas las fotos</button></li>
         </ol>
         <button type="button" class="cb-enlace" id="cbFbVolver">Volver al formulario</button>
       </section>
@@ -158,7 +172,7 @@
       <section class="panel cb-panel cb-completado" id="cbCompletado" hidden role="status" aria-labelledby="cbCompTitulo">
         <div class="cb-check" aria-hidden="true">✓</div>
         <h2 id="cbCompTitulo">Registro de combustible completado</h2>
-        <p class="hint">Se compartió por el menú del celular. Verifica que el grupo de WhatsApp haya recibido el texto y las 3 fotos.</p>
+        <p class="hint">Se compartió por el menú del celular. Verifica que el grupo de WhatsApp haya recibido el texto y todas las fotos.</p>
         <dl class="cb-resumen" id="cbResumen"></dl>
         <p class="small">Todavía no hay guardado en el servidor de TUTRANS. Si necesitas corregirlo en los próximos 3 días, puedes reabrir este registro desde aquí.</p>
         <div class="actions">
@@ -230,7 +244,7 @@
   }
   function hayContenido() {
     const d = leerDatos();
-    return !!(d.nombre || d.unidad || d.hora || d.km || d.cantidad || d.obs || FOTOS.some(f => estado.fotos[f.id]));
+    return !!(d.nombre || d.unidad || d.hora || d.km || d.cantidad || d.obs || totalFotos(estado.fotos) > 0);
   }
 
   function faltantes(d, fotos) {
@@ -242,7 +256,7 @@
     if (!/^\d{1,8}$/.test(d.km)) r.push({ campo: 'cbKm', error: 'Escribe el kilometraje actual (solo números enteros).', falta: 'kilometraje' });
     const cant = Number(d.cantidad);
     if (!d.cantidad || !(cant > 0) || cant > 5000) r.push({ campo: 'cbCantidad', error: 'Escribe la cantidad abastecida (mayor que 0).', falta: 'cantidad de combustible' });
-    FOTOS.forEach(f => { if (!fotos[f.id]) r.push({ foto: f.id, error: f.error, falta: f.falta }); });
+    FOTOS.forEach(f => { if (!tieneFoto(fotos, f.id)) r.push({ foto: f.id, error: f.error, falta: f.falta }); });
     return r;
   }
 
@@ -250,7 +264,7 @@
     const [tipo] = (d.unidad || '').split('|');
     const placa = (d.unidad || '').split('|')[1] || '';
     const lineaJ = window.tutransJornada ? window.tutransJornada.lineaMensaje(d.registroId) : '';
-    return `⛽ *CONTROL DE COMBUSTIBLE*\n\n${lineaJ}👤 *Conductor:* ${d.nombre}\n🚛 *Unidad:* ${tipo === 'CAMION' ? 'Camión' : 'Tracto'}\n🔖 *Placa:* ${placa}\n📅 *Fecha:* ${fechaLarga(d.fecha)}\n🕒 *Hora de abastecimiento:* ${d.hora}\n🛣️ *Kilometraje:* ${d.km} km\n⛽ *Combustible abastecido:* ${Number(d.cantidad)} ${d.medida}\n${d.obs ? `📝 *Observaciones:* ${d.obs}\n` : ''}\n📷 *Evidencias:* ${FOTOS.map(f => f.titulo.replace(/ con el kilometraje$/, '')).join(' · ')}`;
+    return `⛽ *CONTROL DE COMBUSTIBLE*\n\n${lineaJ}👤 *Conductor:* ${d.nombre}\n🚛 *Unidad:* ${tipo === 'CAMION' ? 'Camión' : 'Tracto'}\n🔖 *Placa:* ${placa}\n📅 *Fecha:* ${fechaLarga(d.fecha)}\n🕒 *Hora de abastecimiento:* ${d.hora}\n🛣️ *Kilometraje:* ${d.km} km\n⛽ *Combustible abastecido:* ${Number(d.cantidad)} ${d.medida}\n${d.obs ? `📝 *Observaciones:* ${d.obs}\n` : ''}\n📷 *Evidencias:* ${FOTOS.map(f => f.id === 'tanques' ? `Fotos de los tanques (${fotosDe(estado.fotos, f.id).length})` : f.titulo.replace(/ con el kilometraje$/, '')).join(' · ')}`;
   }
 
   function resumenDe(d, fotos) {
@@ -309,17 +323,45 @@
   /* ---------------------------------------------------------------- fotografías */
   function mostrarFoto(id) {
     const bloque = RAIZ.querySelector(`[data-foto="${id}"]`);
-    const img = bloque.querySelector('.cb-vista');
-    if (estado.urls[id]) { URL.revokeObjectURL(estado.urls[id]); delete estado.urls[id]; }
-    const blob = estado.fotos[id];
-    if (blob) {
-      estado.urls[id] = URL.createObjectURL(blob);
-      img.src = estado.urls[id]; img.hidden = false;
-    } else { img.removeAttribute('src'); img.hidden = true; }
-    bloque.classList.toggle('cb-foto--lista', !!blob);
+    const galeria = bloque.querySelector('[data-galeria]');
+    (estado.urls[id] || []).forEach(url => URL.revokeObjectURL(url));
+    const lista = fotosDe(estado.fotos, id);
+    estado.urls[id] = lista.map(blob => URL.createObjectURL(blob));
+    const titulo = FOTOS.find(f => f.id === id).titulo;
+    galeria.innerHTML = lista.map((blob, i) => {
+      const nombre = id === 'tanques' ? `Tanques · foto ${i + 1}` : titulo;
+      return `<div class="cb-foto-item">
+        <img class="photo-preview cb-vista" src="${estado.urls[id][i]}" alt="${escapar(nombre)}">
+        <div class="cb-foto-acciones">
+          <button type="button" class="secondary" data-repetir="${id}" data-indice="${i}" aria-label="Repetir ${escapar(nombre)}">🔁 Repetir fotografía</button>
+          <button type="button" class="secondary cb-peligro" data-eliminar-foto="${id}" data-indice="${i}" aria-label="Eliminar ${escapar(nombre)}">Eliminar foto</button>
+        </div>
+      </div>`;
+    }).join('');
+    bloque.classList.toggle('cb-foto--lista', lista.length > 0);
     bloque.classList.remove('cb-foto--falta');
-    bloque.querySelector('[data-estado]').textContent = blob ? 'Lista ✓' : 'Falta';
-    bloque.querySelector('[data-tomar]').textContent = blob ? '🔁 Repetir fotografía' : '📷 Tomar fotografía';
+    bloque.querySelector('[data-estado]').textContent = lista.length ? (id === 'tanques' ? `${lista.length} ${lista.length === 1 ? 'foto' : 'fotos'} ✓` : 'Lista ✓') : 'Falta';
+    const btn = bloque.querySelector('[data-tomar]');
+    btn.hidden = id !== 'tanques' && lista.length > 0;
+    btn.textContent = lista.length ? '＋ Agregar otra foto' : '📷 Tomar fotografía';
+  }
+  function actualizarFotos(id, lista) {
+    estado.fotos[id] = id === 'tanques' ? (lista.length ? lista : null) : (lista[0] || null);
+    estado.versiones[id]++;
+    estado.sucio = true;
+    mostrarFoto(id);
+    mostrarErrores([]);
+    // Guardar cada cambio de evidencia aunque el usuario edite otro campo inmediatamente.
+    clearTimeout(temporizadorAuto);
+    return guardarActual(true);
+  }
+  async function eliminarFoto(id, indice) {
+    const lista = fotosDe(estado.fotos, id);
+    if (!lista[indice]) return;
+    if (!confirm('¿Eliminar esta fotografía? Las demás imágenes se conservarán.')) return;
+    await cerrarCamara();
+    await actualizarFotos(id, lista.filter((_, i) => i !== indice));
+    toast('Fotografía eliminada.');
   }
   const mostrarTodasLasFotos = () => FOTOS.forEach(f => mostrarFoto(f.id));
 
@@ -330,12 +372,12 @@
     if (v) { v.pause(); v.srcObject = null; }
     const p = $('cbCamaraPanel');
     if (p) p.hidden = true;
-    destinoCamara = null;
+    destinoCamara = null; indiceCamara = null;
   }
-  async function abrirCamara(id) {
+  async function abrirCamara(id, indice = null) {
     await cerrarCamara();
     const mi = tokenCamara;
-    destinoCamara = id;
+    destinoCamara = id; indiceCamara = indice;
     const panel = $('cbCamaraPanel'), estadoTxt = $('cbCamaraEstado');
     RAIZ.querySelector(`[data-foto="${id}"] .cb-camara-slot`).appendChild(panel);
     panel.hidden = false;
@@ -356,23 +398,22 @@
   }
   async function capturarFoto() {
     const v = $('cbCamaraVideo');
-    const id = destinoCamara;
+    const id = destinoCamara, indice = indiceCamara, token = tokenCamara;
     if (!id || !flujo || !v.videoWidth) { $('cbCamaraEstado').textContent = 'La cámara aún no está lista. Espera un segundo e inténtalo otra vez.'; return; }
     const escala = Math.min(1, LADO_MAXIMO_FOTO / Math.max(v.videoWidth, v.videoHeight));
     const c = document.createElement('canvas');
     c.width = Math.round(v.videoWidth * escala); c.height = Math.round(v.videoHeight * escala);
     c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
     const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
+    if (token !== tokenCamara) return; // cámara cancelada o reemplazada durante la captura
     if (!blob) { $('cbCamaraEstado').textContent = 'No se pudo capturar la imagen. Inténtalo de nuevo.'; return; }
-    estado.fotos[id] = blob;           /* la foto anterior se reemplaza solo cuando la nueva ya existe */
-    estado.versiones[id]++;
-    estado.sucio = true;
+    const lista = fotosDe(estado.fotos, id);
+    if (id !== 'tanques') lista.splice(0, lista.length, blob);
+    else if (indice !== null && lista[indice]) lista[indice] = blob;
+    else lista.push(blob);
     await cerrarCamara();
-    mostrarFoto(id);
-    mostrarErrores([]);
-    autoguardar(true);
-    const f = FOTOS.find(x => x.id === id);
-    toast(`${f.titulo}: guardada. Si no se ve bien, pulsa Repetir fotografía.`);
+    await actualizarFotos(id, lista);
+    toast(id === 'tanques' ? `Foto guardada. ${lista.length} ${lista.length === 1 ? 'fotografía' : 'fotografías'} de los tanques.` : 'Fotografía guardada. Puedes repetirla o eliminarla.');
   }
 
   /* ---------------------------------------------------------------- autoguardado local (en curso) */
@@ -382,10 +423,11 @@
     temporizadorAuto = setTimeout(() => guardarActual(conFotos), conFotos ? 0 : 350);
   }
   async function guardarActual(conFotos) {
-    if (!db || cancelando || (!estado.editandoId && !hayContenido())) return;
+    if (!db || cancelando || (!conFotos && !estado.editandoId && !hayContenido())) return;
     try {
-      await dbPut({ id: ID_ACTUAL, data: leerDatos(), editandoId: estado.editandoId, sucio: estado.sucio, actualizado: Date.now() });
-      if (conFotos && !cancelando) await dbPut({ id: ID_ACTUAL_FOTOS, fotos: { ...estado.fotos } });
+      const actual = { id: ID_ACTUAL, data: leerDatos(), editandoId: estado.editandoId, sucio: estado.sucio, actualizado: Date.now() };
+      const fotos = { id: ID_ACTUAL_FOTOS, fotos: { ...estado.fotos } };
+      await transaccion('readwrite', store => { store.put(actual); if (conFotos) store.put(fotos); });
     } catch (e) { avisoDb('No se pudo guardar el respaldo automático (¿sin espacio en el celular?). Guarda el registro como pendiente o complétalo cuanto antes.'); }
   }
   async function borrarActual() {
@@ -416,7 +458,8 @@
     $('combTitulo').textContent = estado.editandoId ? 'Editar pendiente' : 'Registro de combustible';
   }
   function cargarRegistro(rec, { editando }) {
-    estado.fotos = { km: rec.fotos.km || null, factura: rec.fotos.factura || null, tanques: rec.fotos.tanques || null };
+    cerrarCamara();
+    estado.fotos = { km: rec.fotos?.km || null, factura: rec.fotos?.factura || null, tanques: rec.fotos?.tanques || null };
     estado.editandoId = editando ? rec.id : null;
     estado.sucio = false;
     escribirDatos(rec.data);
@@ -437,13 +480,13 @@
       if (a.editandoId && (!(await dbGet(a.editandoId)) || (await dbGet(a.editandoId))?.estado === 'descartado')) { await borrarActual(); return; }
       const f = (await dbGet(ID_ACTUAL_FOTOS)) || { fotos: {} };
       const rec = { id: a.editandoId, data: a.data, fotos: f.fotos };
-      const hay = a.data && (a.data.nombre || a.data.unidad || a.data.hora || a.data.km || a.data.cantidad || a.data.obs || FOTOS.some(x => f.fotos[x.id]));
+      const hay = a.data && (a.data.nombre || a.data.unidad || a.data.hora || a.data.km || a.data.cantidad || a.data.obs || totalFotos(f.fotos) > 0);
       if (!hay) { if (a.data && a.data.registroId) $('cbRegistroId').value = a.data.registroId; return; }
       cargarRegistro(rec, { editando: false });
       estado.editandoId = a.editandoId || null;
       estado.sucio = !!a.sucio;
       actualizarEncabezadoEdicion();
-      const n = FOTOS.filter(x => estado.fotos[x.id]).length;
+      const n = totalFotos(estado.fotos);
       $('cbRecuperado').textContent = `Recuperamos el registro que tenías en curso${n ? ', con ' + n + (n === 1 ? ' fotografía' : ' fotografías') : ''}.`;
       $('cbRecuperado').hidden = false;
     } catch (e) { /* sin respaldo previo */ }
@@ -498,9 +541,9 @@
     actualizarEncabezadoEdicion();
     await guardarActual(true);
     await refrescarPendientes();
-    const n = FOTOS.filter(f => estado.fotos[f.id]).length;
+    const n = totalFotos(estado.fotos);
     emitir('guardado', { refId: id, registroId: d.registroId, resumen: resumenDe(d, estado.fotos) });
-    toast(`Pendiente guardado solo en este celular, con ${n} de 3 fotografías.`);
+    toast(`Pendiente guardado solo en este celular, con ${n} ${n === 1 ? 'fotografía' : 'fotografías'}.`);
   }
   async function continuarPendiente(id) {
     if (estado.sucio && hayContenido() && estado.editandoId !== id &&
@@ -579,7 +622,7 @@
     const [tipo, placa] = (d.unidad || '').split('|');
     $('cbResumen').innerHTML = [
       ['Conductor', d.nombre], ['Unidad', (tipo === 'CAMION' ? 'Camión' : 'Tracto') + ' · ' + (placa || '')], ['Fecha y hora', fechaLarga(d.fecha) + ' · ' + d.hora],
-      ['Kilometraje', d.km + ' km'], ['Combustible', Number(d.cantidad) + ' ' + d.medida], ['Fotografías', '3 de 3']
+      ['Kilometraje', d.km + ' km'], ['Combustible', Number(d.cantidad) + ' ' + d.medida], ['Fotografías', String(totalFotos(estado.fotos))]
     ].map(([k, v]) => `<div><dt>${k}</dt><dd>${escapar(v)}</dd></div>`).join('');
     $('cbReabrir').hidden = !estado.ultimoCompletadoId;
     limpiarFormulario();
@@ -604,11 +647,13 @@
       if (p.campo) el.focus({ preventScroll: true });
       return;
     }
+    cerrarCamara();
     const boton = $('cbFinalizar');
     boton.disabled = true;
     try {
       const stamp = Date.now();
-      const archivos = FOTOS.map(f => new File([estado.fotos[f.id]], `tutrans-combustible-${f.id}-${stamp}.jpg`, { type: 'image/jpeg' }));
+      const evidencias = prepararArchivos(estado.fotos, stamp);
+      const archivos = evidencias.map(e => e.archivo);
       if (navigator.share && navigator.canShare && navigator.canShare({ files: archivos })) {
         try {
           await navigator.share({ files: archivos, text: mensaje(d), title: 'Control de Combustible' });
@@ -622,7 +667,7 @@
       liberarFallback();
       $('cbFbDescargas').innerHTML = archivos.map((a, i) => {
         const u = URL.createObjectURL(a); urlsFallback.push(u);
-        return `<a class="cb-descarga" href="${u}" download="${a.name}">Guardar ${FOTOS[i].falta}</a>`;
+        return `<a class="cb-descarga" href="${u}" download="${a.name}">Guardar ${evidencias[i].etiqueta}</a>`;
       }).join('');
       mostrarSeccion('fallback');
     } finally { boton.disabled = false; }
@@ -651,7 +696,12 @@
     $('cbCancelar').addEventListener('click', () => eliminarPendiente());
     $('cbCapturar').addEventListener('click', capturarFoto);
     $('cbCerrarCamara').addEventListener('click', cerrarCamara);
-    RAIZ.querySelectorAll('[data-tomar]').forEach(b => b.addEventListener('click', () => abrirCamara(b.dataset.tomar)));
+    form.addEventListener('click', e => {
+      const tomar = e.target.closest('[data-tomar]'), repetir = e.target.closest('[data-repetir]'), eliminar = e.target.closest('[data-eliminar-foto]');
+      if (tomar) abrirCamara(tomar.dataset.tomar);
+      else if (repetir) abrirCamara(repetir.dataset.repetir, Number(repetir.dataset.indice));
+      else if (eliminar) eliminarFoto(eliminar.dataset.eliminarFoto, Number(eliminar.dataset.indice));
+    });
     $('cbPendientes').addEventListener('click', e => {
       const c = e.target.closest('[data-continuar]'), b = e.target.closest('[data-borrar]');
       if (c) continuarPendiente(c.dataset.continuar);
@@ -703,7 +753,7 @@
     if (!db) return null;
     try {
       const todos = await dbTodos();
-      const ev = f => ({ km: !!(f && f.km), factura: !!(f && f.factura), tanques: !!(f && f.tanques) });
+      const ev = f => ({ km: tieneFoto(f, "km"), factura: tieneFoto(f, "factura"), tanques: tieneFoto(f, "tanques") });
       const iso = ms => (ms ? new Date(ms).toISOString() : null);
       const registros = todos.filter(r => r.estado === 'pendiente').map(r => ({ ref: r.id, estado: 'pendiente', datos: r.data || {}, evidencias: ev(r.fotos), actualizado: iso(r.actualizado) }));
       const a = todos.find(r => r.id === ID_ACTUAL), af = todos.find(r => r.id === ID_ACTUAL_FOTOS);
@@ -728,7 +778,7 @@
         editandoId: estado.editandoId,
         registroId: $('cbRegistroId').value,
         sucio: estado.sucio,
-        fotos: Object.fromEntries(FOTOS.map(f => [f.id, estado.fotos[f.id] ? { bytes: estado.fotos[f.id].size, version: estado.versiones[f.id] } : null])),
+        fotos: Object.fromEntries(FOTOS.map(f => [f.id, tieneFoto(estado.fotos, f.id) ? { bytes: fotosDe(estado.fotos, f.id).reduce((n, b) => n + b.size, 0), cantidad: fotosDe(estado.fotos, f.id).length, version: estado.versiones[f.id] } : null])),
         almacenamientoLocal: !!db
       };
     }
